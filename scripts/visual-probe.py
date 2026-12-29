@@ -50,9 +50,13 @@ def capture(name):
     return path
 
 
-def input_click(x,y):
-    subprocess.run([target/"debug/examples/overview-input","click",str(x),str(y)],env=host,check=True,timeout=4)
+def command(name,*args):
+    subprocess.run([target/"debug/examples/overview-input",name,*map(str,args)],env=host,check=True,timeout=4)
     time.sleep(.25)
+
+
+def input_click(x,y):
+    command("click",x,y)
 
 
 state=wait(lambda: (s if (s:=snapshot()) and len(s.get("windows",[]))==1 else None),"video window mapped")
@@ -69,6 +73,47 @@ g={k:float(re.search(rf'"{k}" d (-?[0-9.]+)',info)[1]) for k in ("x","y","width"
 assert g["width"]==state["output_width"]
 offset=(g["x"],g["y"]+g["height"]-state["output_height"])
 geom=state["windows"][0]["geometry"]
+# Actual compositor fullscreen request, real pointer motion and idle timeout.
+# The fixture is paused, so changes are only due to the controls, never frames.
+input_click(offset[0]+geom["x"]+geom["width"]-50,offset[1]+geom["y"]+65)
+fs=wait(lambda: (s if (s:=snapshot()) and s["windows"][0]["placement"]=="fullscreen" else None),"fullscreen placement")
+time.sleep(.6)
+full=fs["windows"][0]["geometry"]
+assert full["width"]==fs["output_width"] and full["height"]==fs["output_height"],full
+hidden=capture("fullscreen-clean")
+command("motion",offset[0]+full["width"]//2,offset[1]+full["height"]//2)
+shown=capture("fullscreen-controls")
+# Click an actual fullscreen control (volume up). The paused video must
+# remain identical and keyboard escape must still work after the bar fades.
+input_click(offset[0]+full["width"]-27,offset[1]+full["height"]-27)
+adjusted=capture("fullscreen-volume")
+with Image.open(shown) as a, Image.open(adjusted) as b:
+    w,h=a.size
+    volume=(w-100,h-48,w-46,h-8)
+    assert ImageChops.difference(a.convert("RGB").crop(volume),b.convert("RGB").crop(volume)).getbbox(), "fullscreen volume control did not respond"
+time.sleep(3.2)
+hidden_later=capture("fullscreen-clean-later")
+with Image.open(hidden) as a, Image.open(shown) as b, Image.open(hidden_later) as c:
+    a,b,c=[x.convert("RGB") for x in (a,b,c)]
+    assert a.size==b.size==c.size
+    w,h=a.size
+    # Top and bottom overlays were revealed, then returned to precisely the
+    # same unobstructed frame. The middle of the video must never resize.
+    top=(0,0,w,50)
+    bottom=(0,h-120,w,h)
+    middle=(0,130,w,h-150)
+    for box in (top,bottom):
+        assert ImageChops.difference(a.crop(box),b.crop(box)).getbbox(), "fullscreen controls did not reveal"
+        assert not ImageChops.difference(a.crop(box),c.crop(box)).getbbox(), "fullscreen controls did not disappear"
+    assert not ImageChops.difference(a.crop(middle),b.crop(middle)).getbbox(), "movie viewport jumped when controls appeared"
+    assert not ImageChops.difference(a.crop(middle),c.crop(middle)).getbbox(), "movie viewport jumped when controls hid"
+command("escape")
+restored=wait(lambda: (s if (s:=snapshot()) and s["windows"][0]["placement"]=="floating" else None),"Esc did not exit fullscreen")
+geom=restored["windows"][0]["geometry"]
+time.sleep(.5)
+capture("windowed-restored")
+print("PASS fullscreen fills output, pointer reveals overlay without shifting video, idle fade hides it, Esc restores")
+
 # App content fills the 1240x760 window. Bottom controls occupy the final
 # two rows; click Play in the first control row, not the seek bar.
 input_click(offset[0]+geom["x"]+36,offset[1]+geom["y"]+geom["height"]-58)

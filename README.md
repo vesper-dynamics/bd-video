@@ -31,8 +31,10 @@ cargo build --locked
 ./target/debug/bd-video
 ```
 
-Space toggles playback; Left/Right seek, F toggles fullscreen, M mutes,
-Ctrl+O opens a file. Movies open paused.
+Space toggles playback; Left/Right seek, F toggles fullscreen, Esc exits it,
+M mutes, and Ctrl+O opens a file. Movies open paused. Fullscreen uses the
+whole output with aspect-preserving letterboxing. Move the mouse to reveal
+the controls; after a short idle delay they fade away without resizing the movie.
 
 The desktop entry and scalable icon are in `assets/`. They may be staged
 with the Baby Dragon suite; no installation or default-app change is automatic.

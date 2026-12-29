@@ -1,4 +1,5 @@
 //! Native application and deliberate local fixture entry points.
+mod fullscreen;
 mod view;
 use bd_video::playback::Action;
 use gpui::{App, AppContext};
@@ -12,7 +13,7 @@ fn main() {
         match arg.to_str() {
             Some("--help" | "-h") => {
                 println!(
-                    "bd-video [VIDEO]\nLocal movies: Open, Space play/pause, Left/Right seek, Up/Down volume, M mute, F fullscreen, Ctrl+O open. No downloads or writes."
+                    "bd-video [VIDEO]\nLocal movies: Open, Space play/pause, Left/Right seek, Up/Down volume, M mute, F fullscreen, Esc exit fullscreen, Ctrl+O open. No downloads or writes."
                 );
                 return;
             }
@@ -61,7 +62,7 @@ fn main() {
         let fixture_path = path.clone();
         let opening = cx.open_window(spec.options(cx, None), move |w, cx| {
             w.set_window_title("Baby Dragon Video");
-            cx.new(|cx| view::VideoView::new(path, fixture, cx))
+            cx.new(|cx| view::VideoView::new(path, fixture, w, cx))
         });
         cx.spawn(async move |cx| {
             let Ok(window) = opening.await else {
