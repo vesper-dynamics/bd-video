@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Baby Dragon Video
+GenericName=Movie Player
+Comment=Play local movies and subtitles
+Exec=bd-video %f
+TryExec=bd-video
+Icon=org.babydragon.video
+Terminal=false
+Categories=AudioVideo;Video;Player;
+MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/mpeg;video/ogg;video/mp2t;video/x-ms-wmv;
+StartupWMClass=org.babydragon.video
+Keywords=movie;video;film;subtitles;player;

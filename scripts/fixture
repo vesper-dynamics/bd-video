@@ -1,0 +1,12 @@
+#!/bin/sh
+# Make only disposable synthetic media; a diagnostic tone is not music.
+set -eu
+target=$1
+ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=960x540:rate=24' \
+  -f lavfi -i 'sine=frequency=440:sample_rate=48000' -t 5 -c:v libx264 -threads 2 \
+  -pix_fmt yuv420p -c:a aac "$target/fixture.mp4"
+cat >"$target/fixture.srt" <<'SRT'
+1
+00:00:00,000 --> 00:00:04,500
+Synthetic subtitle test.
+SRT

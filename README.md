@@ -1,0 +1,54 @@
+<div align="center">
+  <img src="assets/repo-mark.svg" width="96" alt="Baby Dragon Video mark">
+  <h1>Baby Dragon Video</h1>
+  <p>A native, local-first movie player for Vesper Linux.</p>
+  <img src="assets/screenshots/main.png" alt="Baby Dragon Video playing a silent Vesper Dusk demonstration clip" width="960">
+</div>
+
+## Watch something
+
+A focused GPUI window on the shared Baby Dragon interface and theme.
+libmpv handles media timing, demuxing, codecs, audio and subtitles; the app
+owns the controls, window and rendering.
+
+- Open a local movie (MP4, MKV, WebM, MOV, AVI and other common containers).
+- Play/pause, seek on the timeline, skip ten seconds, adjust volume and mute.
+- Fullscreen, playback speed, audio-track selection and subtitle cycling.
+- Explicit external SRT, ASS, SSA and WebVTT subtitle selection.
+- No accounts, network streaming, history, automatic scanning or media edits.
+
+## Build and try
+
+Use the pinned Baby Dragon sibling checkout (`bd-gui` and its dependencies),
+Rust 1.100.1, the GPUI Linux development libraries, and the system **libmpv**
+development library (on Arch, provided by `mpv`). See the
+[Baby Dragon project](https://github.com/vesper-dynamics/baby-dragon).
+
+```sh
+cargo build --locked
+./target/debug/bd-video /absolute/path/to/movie.mkv
+# Or start with the file chooser:
+./target/debug/bd-video
+```
+
+Space toggles playback; Left/Right seek, F toggles fullscreen, M mutes,
+Ctrl+O opens a file. Movies open paused.
+
+The desktop entry and scalable icon are in `assets/`. They may be staged
+with the Baby Dragon suite; no installation or default-app change is automatic.
+Codec support follows the installed libmpv/FFmpeg build.
+
+## Development
+
+`./scripts/check` runs formatting, strict Clippy, tests, docs and an isolated
+synthetic MP4 + subtitle decoding/control smoke test. Optional
+`./scripts/visual-smoke` uses a fresh private nested compositor; its silent
+Vesper Dusk clip produces the actual screenshot above.
+
+This is a development checkpoint: the fixed bounded software-rendered
+viewport is currently 1280×720; hardware video decode, full-resolution video,
+HDR, physical display/audio testing and richer player controls are future work.
+No physical desktop settings or media files are written by the player.
+
+[Architecture](docs/architecture.md) · [Roadmap](ROADMAP.md) ·
+[Handoff](HANDOFF.md) · [Contributing](CONTRIBUTING.md) · [License](LICENSE)

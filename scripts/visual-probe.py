@@ -1,0 +1,86 @@
+"""Synthetic native input and real compositor screenshots in private namespaces."""
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import time
+
+from PIL import Image, ImageChops
+
+host = os.environ | {"WAYLAND_DISPLAY": "bd-host"}
+nested = os.environ | {"WAYLAND_DISPLAY": "bd-dragon-1"}
+logs = Path(os.environ["LOGS"])
+target = Path(os.environ["TARGET"])
+comp = os.environ["COMPPID"]
+assert Path(os.environ["WORK"]).name.startswith("bd-video-smoke.")
+assert os.environ["BD_VIDEO_TEST"] == "private"
+
+
+def wait(check, label):
+    for _ in range(100):
+        try:
+            result = check()
+            if result:
+                return result
+        except (ValueError, OSError, KeyError):
+            pass
+        time.sleep(.1)
+    raise RuntimeError(label)
+
+
+def snapshot():
+    for pid in Path(f"/proc/{comp}/task/{comp}/children").read_text().split():
+        env = dict(x.split(b"=",1) for x in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0") if b"=" in x)
+        path, token = env.get(b"BD_CONTROL_SOCKET"), env.get(b"BD_CONTROL_TOKEN")
+        if not path or not token:
+            continue
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(1)
+            s.connect(path)
+            s.sendall((json.dumps({"version":1,"token":token.decode(),"action":{"kind":"snapshot"}})+"\n").encode())
+            return json.loads(s.makefile("rb").readline())
+    return None
+
+
+def capture(name):
+    path=logs/(name+".png")
+    subprocess.run([target/"debug/examples/appearance-capture",path],env=nested,check=True,timeout=5)
+    return path
+
+
+def input_click(x,y):
+    subprocess.run([target/"debug/examples/overview-input","click",str(x),str(y)],env=host,check=True,timeout=4)
+    time.sleep(.25)
+
+
+state=wait(lambda: (s if (s:=snapshot()) and len(s.get("windows",[]))==1 else None),"video window mapped")
+assert state["windows"][0].get("geometry")
+time.sleep(1)
+first=capture("paused")
+# Query only the synthetic nested compositor window in the private KWin.
+query=subprocess.Popen(["busctl","--address",os.environ["DBUS_SESSION_BUS_ADDRESS"],"call","org.kde.KWin","/KWin","org.kde.KWin","queryWindowInfo"],stdout=subprocess.PIPE)
+time.sleep(.3)
+input_click(720,450)
+info=query.communicate(timeout=3)[0].decode()
+assert '"caption" s "Baby Dragon nested compositor"' in info
+g={k:float(re.search(rf'"{k}" d (-?[0-9.]+)',info)[1]) for k in ("x","y","width","height")}
+assert g["width"]==state["output_width"]
+offset=(g["x"],g["y"]+g["height"]-state["output_height"])
+geom=state["windows"][0]["geometry"]
+# App content fills the 1240x760 window. Bottom controls occupy the final
+# two rows; click Play in the first control row, not the seek bar.
+input_click(offset[0]+geom["x"]+36,offset[1]+geom["y"]+geom["height"]-58)
+time.sleep(1.2)
+second=capture("playing")
+time.sleep(1.2)
+third=capture("playing-later")
+rect=(max(geom["x"]+240,240),max(geom["y"]+130,130),
+      min(geom["x"]+geom["width"]-240,state["output_width"]-240),
+      min(geom["y"]+geom["height"]-150,state["output_height"]-150))
+with Image.open(second) as a, Image.open(third) as b:
+    pa=a.convert("RGB").crop(rect)
+    pb=b.convert("RGB").crop(rect)
+    assert ImageChops.difference(pa,pb).getbbox() is not None,"video did not advance in actual native window"
+print("PASS actual native Wayland movie window mapped and rendered changing video frames after Play")

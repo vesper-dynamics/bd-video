@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Actual video rendering in a disposable nested Wayland session.
+set -euo pipefail
+ulimit -c 0
+cd "$(dirname "$0")/.."
+root="$PWD"
+target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
+cargo build --locked
+(cd ../bd-desktop && CARGO_TARGET_DIR="$target" cargo build --locked --example appearance-capture --example overview-input)
+(cd ../bd-compositor && CARGO_TARGET_DIR="$target" cargo build --locked)
+mkdir -p "$root/target"
+logs=$(mktemp -d "$root/target/visual-smoke.XXXXXX")
+echo "Private video capture: $logs"
+exec unshare --user --map-root-user --mount --net --pid --fork --kill-child --mount-proc --propagation private bash -c '
+  set -euo pipefail
+  ulimit -c 0
+  test "$$" = 1
+  mount -t tmpfs -o mode=1777,size=256M tmpfs /tmp
+  mkdir -m1777 /tmp/.X11-unix
+  work=$(mktemp -d /tmp/bd-video-smoke.XXXXXX)
+  runtime=$(mktemp -d /tmp/bd-panel-layout-smoke.XXXXXX)
+  mkdir -m700 "$runtime/run"
+  mkdir "$work"/{home,config,cache,data}
+  env -i PATH=/usr/bin:/bin HOME="$work/home" XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_RUNTIME_DIR="$runtime/run" DBUS_SYSTEM_BUS_ADDRESS=unix:path="$work/no-system-bus" BD_VIDEO_TEST=private BD_LAYOUT_SMOKE=private BD_APPEARANCE_CAPTURE=private LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=offscreen WORK="$work" ROOT="$1" TARGET="$2" LOGS="$3" timeout -k 3s 55s "$1/../baby-dragon/scripts/private-bus" bash "$1/scripts/visual-runtime"
+' bash "$root" "$target" "$logs"

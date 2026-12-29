@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# No host display, audio, networking or user files.
+set -euo pipefail
+ulimit -c 0
+cd "$(dirname "$0")/.."
+bin=$(realpath "${BD_VIDEO_BIN:-target/debug/bd-video}")
+exec unshare --user --map-root-user --mount --net --pid --fork --kill-child --mount-proc --propagation private bash -c '
+  set -euo pipefail
+  ulimit -c 0
+  mount -t tmpfs -o mode=1777,size=256M tmpfs /tmp
+  mkdir -m1777 /tmp/.X11-unix
+  work=$(mktemp -d /tmp/bd-video-smoke.XXXXXX)
+  mkdir "$work"/{home,config,cache,data}
+  "$1/scripts/fixture" "$work"
+  env -i PATH=/usr/bin:/bin HOME="$work/home" XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" BD_VIDEO_TEST=private timeout -k 3s 20s "$2" --headless-check "$work/fixture.mp4"
+' bash "$PWD" "$bin"

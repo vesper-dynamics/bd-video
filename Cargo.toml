@@ -1,0 +1,21 @@
+[package]
+name = "bd-video"
+version = "0.5.0-dev"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Native Baby Dragon local video player"
+repository = "https://github.com/vesper-dynamics/bd-video"
+
+[dependencies]
+bd-gui = { version = "=0.5.0-dev", path = "../bd-gui" }
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["x11", "wayland", "font-kit"] }
+image = { version = "=0.25.10", default-features = false }
+
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[profile.dev]
+debug = 0
