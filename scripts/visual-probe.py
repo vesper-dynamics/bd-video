@@ -75,7 +75,17 @@ offset=(g["x"],g["y"]+g["height"]-state["output_height"])
 geom=state["windows"][0]["geometry"]
 # Actual compositor fullscreen request, real pointer motion and idle timeout.
 # The fixture is paused, so changes are only due to the controls, never frames.
-input_click(offset[0]+geom["x"]+geom["width"]-50,offset[1]+geom["y"]+65)
+# Header More uses the familiar hamburger beside the native window controls.
+input_click(offset[0]+geom["x"]+geom["width"]-125,offset[1]+geom["y"]+21)
+opened=capture("windowed-more")
+input_click(offset[0]+geom["x"]+geom["width"]//2,offset[1]+geom["y"]+300)
+dismissed=capture("windowed-dismissed")
+with Image.open(first) as a, Image.open(opened) as b, Image.open(dismissed) as c:
+    a,b,c=[x.convert("RGB") for x in (a,b,c)]
+    box=(geom["x"]+geom["width"]-330,geom["y"]+45,geom["x"]+geom["width"]-110,geom["y"]+154)
+    assert ImageChops.difference(a.crop(box),b.crop(box)).getbbox(), "hamburger menu did not open"
+    assert not ImageChops.difference(a.crop(box),c.crop(box)).getbbox(), "hamburger menu did not dismiss"
+input_click(offset[0]+geom["x"]+geom["width"]-159,offset[1]+geom["y"]+21)
 fs=wait(lambda: (s if (s:=snapshot()) and s["windows"][0]["placement"]=="fullscreen" else None),"fullscreen placement")
 time.sleep(.6)
 full=fs["windows"][0]["geometry"]
@@ -85,11 +95,11 @@ command("motion",offset[0]+full["width"]//2,offset[1]+full["height"]//2)
 shown=capture("fullscreen-controls")
 # Click an actual fullscreen control (volume up). The paused video must
 # remain identical and keyboard escape must still work after the bar fades.
-input_click(offset[0]+full["width"]-27,offset[1]+full["height"]-27)
+input_click(offset[0]+full["width"]-27,offset[1]+full["height"]-21)
 adjusted=capture("fullscreen-volume")
 with Image.open(shown) as a, Image.open(adjusted) as b:
     w,h=a.size
-    volume=(w-100,h-48,w-46,h-8)
+    volume=(w-100,h-37,w-46,h-5)
     assert ImageChops.difference(a.convert("RGB").crop(volume),b.convert("RGB").crop(volume)).getbbox(), "fullscreen volume control did not respond"
 time.sleep(3.2)
 hidden_later=capture("fullscreen-clean-later")
@@ -114,9 +124,8 @@ time.sleep(.5)
 capture("windowed-restored")
 print("PASS fullscreen fills output, pointer reveals overlay without shifting video, idle fade hides it, Esc restores")
 
-# App content fills the 1240x760 window. Bottom controls occupy the final
-# two rows; click Play in the first control row, not the seek bar.
-input_click(offset[0]+geom["x"]+36,offset[1]+geom["y"]+geom["height"]-58)
+# Click Play in the last row, below the timeline.
+input_click(offset[0]+geom["x"]+36,offset[1]+geom["y"]+geom["height"]-21)
 time.sleep(1.2)
 second=capture("playing")
 time.sleep(1.2)

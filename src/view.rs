@@ -52,6 +52,7 @@ pub struct VideoView {
     seek_bounds: Rc<Cell<Bounds<Pixels>>>,
     fullscreen: Controls,
     pointer: Option<Point<Pixels>>,
+    more_open: bool,
     focus: FocusHandle,
 }
 impl VideoView {
@@ -73,6 +74,7 @@ impl VideoView {
             seek_bounds: Rc::new(Cell::new(Bounds::default())),
             fullscreen: Controls::default(),
             pointer: None,
+            more_open: false,
             focus,
         };
         if let Some(path) = path {
@@ -102,6 +104,7 @@ impl VideoView {
         if chrome_changed
             && self.fullscreen.opacity() == 0.
             && window.is_fullscreen()
+            && !self.more_open
             && self.image.is_some()
             && self.error.is_none()
             && !self.picker
@@ -215,6 +218,7 @@ impl VideoView {
         }
     }
     fn toggle_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.more_open = false;
         window.focus(&self.focus, cx);
         window.toggle_fullscreen();
         cx.notify();
@@ -224,7 +228,10 @@ impl VideoView {
             return;
         }
         let k = &event.keystroke;
-        if k.modifiers.control && k.key == "o" {
+        if k.key == "escape" && self.more_open {
+            self.dismiss_more(window, cx);
+        } else if k.modifiers.control && k.key == "o" {
+            self.dismiss_more(window, cx);
             self.browse(false, cx);
         } else if k.modifiers.control
             || k.modifiers.alt
@@ -311,52 +318,165 @@ impl VideoView {
                 .size_full(),
             )
     }
-    fn chrome(&self, window: &Window) -> Div {
-        let client = matches!(
-            window.window_decorations(),
-            gpui::Decorations::Client { .. }
-        );
-        let controls = window.window_controls();
+    fn dismiss_more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.more_open = false;
+        window.focus(&self.focus, cx);
+        self.fullscreen.reveal(Instant::now());
+        cx.notify();
+    }
+
+    fn chrome(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let fullscreen = window.is_fullscreen();
+        let client = !fullscreen
+            && matches!(
+                window.window_decorations(),
+                gpui::Decorations::Client { .. }
+            );
         titlebar_shell()
+            .when(client && !window.is_maximized(), |d| d.rounded_t_xl())
+            .child(action_button(
+                "open",
+                "Open",
+                ButtonVariant::Ghost,
+                availability(!self.picker),
+                cx.listener(|v, _, w, cx| {
+                    v.dismiss_more(w, cx);
+                    v.browse(false, cx)
+                }),
+            ))
             .child(
-                div()
-                    .text_color(color(Role::Body))
-                    .child("Baby Dragon Video"),
-            )
-            .child(drag_spacer(client))
-            .when(client, |d| {
-                d.when(controls.minimize, |d| {
-                    d.child(
-                        icon_button("min", Icon::Minimize, "Minimize", false)
-                            .on_click(|_, w, _| w.minimize_window()),
-                    )
-                })
-                .when(controls.maximize, |d| {
-                    d.child(
-                        icon_button(
-                            "max",
-                            if window.is_maximized() {
-                                Icon::Restore
+                drag_spacer(client)
+                    .min_w(px(0.))
+                    .items_center()
+                    .flex()
+                    .px_2()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_color(color(Role::Body))
+                            .child(if self.snapshot.title.is_empty() {
+                                "Video".into()
                             } else {
-                                Icon::Maximize
-                            },
-                            "Maximize or restore",
-                            false,
-                        )
-                        .on_click(|_, w, _| w.zoom_window()),
-                    )
-                })
-                .child(
-                    icon_button("close", Icon::Close, "Close", false)
-                        .on_click(|_, w, _| w.remove_window()),
+                                self.snapshot.title.clone()
+                            }),
+                    ),
+            )
+            .child(
+                icon_button(
+                    "fullscreen",
+                    Icon::Expand,
+                    if fullscreen {
+                        "Exit fullscreen · Esc"
+                    } else {
+                        "Fullscreen · F"
+                    },
+                    fullscreen,
                 )
+                .on_click(cx.listener(|v, _, w, cx| v.toggle_fullscreen(w, cx))),
+            )
+            .child(
+                icon_button("more", Icon::Menu, "More actions", self.more_open).on_click(
+                    cx.listener(|v, _, w, cx| {
+                        if v.more_open {
+                            v.dismiss_more(w, cx);
+                        } else {
+                            v.more_open = true;
+                            cx.notify();
+                        }
+                    }),
+                ),
+            )
+            .when(client, |d| {
+                d.child(bd_gui::header_window_buttons(window, |_, w, _| {
+                    w.remove_window()
+                }))
             })
+    }
+
+    fn more(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let ready = self.ready();
+        let ghost = ButtonVariant::Ghost;
+        bd_gui::card()
+            .id("more-menu")
+            .absolute()
+            .right(if window.is_fullscreen() {
+                px(8.)
+            } else {
+                bd_gui::header_menu_right(window)
+            })
+            .top(px(bd_gui::HEADER_HEIGHT + 1.))
+            .w(px(230.))
+            .max_h((window.viewport_size().height - px(92.)).max(px(100.)))
+            .overflow_y_scroll()
+            .occlude()
+            .shadow_lg()
+            .p_2()
+            .gap_1()
+            .flex()
+            .flex_col()
+            .child(action_button(
+                "subtitles",
+                "Open subtitles…",
+                ghost,
+                availability(ready && !self.picker),
+                cx.listener(|v, _, w, cx| {
+                    v.dismiss_more(w, cx);
+                    v.browse(true, cx)
+                }),
+            ))
+            .child(action_button(
+                "cycle-sub",
+                if self.snapshot.subtitle_track.is_some() {
+                    "Subtitles on · Change"
+                } else {
+                    "Subtitles off · Change"
+                },
+                ghost,
+                availability(ready),
+                cx.listener(|v, _, w, cx| {
+                    v.dismiss_more(w, cx);
+                    v.action(Action::CycleSubtitle, cx)
+                }),
+            ))
+            .child(action_button(
+                "audio",
+                self.snapshot
+                    .audio_track
+                    .map_or("Audio track".into(), |id| {
+                        format!("Audio track {id} · Change")
+                    }),
+                ghost,
+                availability(ready),
+                cx.listener(|v, _, w, cx| {
+                    v.dismiss_more(w, cx);
+                    v.action(Action::CycleAudio, cx)
+                }),
+            ))
+            .child(action_button(
+                "speed",
+                format!("Speed {:.2}× · Change", self.snapshot.speed),
+                ghost,
+                availability(ready),
+                cx.listener(|v, _, w, cx| {
+                    v.dismiss_more(w, cx);
+                    let n = if v.snapshot.speed >= 2. {
+                        0.75
+                    } else if v.snapshot.speed < 1. {
+                        1.
+                    } else {
+                        v.snapshot.speed + 0.25
+                    };
+                    v.action(Action::Speed(n), cx)
+                }),
+            ))
     }
 }
 impl gpui::Render for VideoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ready = self.ready();
-        let secondary = ButtonVariant::Secondary;
+        let secondary = ButtonVariant::Ghost;
         let status = self
             .error
             .as_deref()
@@ -385,40 +505,13 @@ impl gpui::Render for VideoView {
         let fullscreen = window.is_fullscreen();
         self.fullscreen.sync(fullscreen);
         // Preserve a usable Open/Exit button if no movie has been rendered.
-        let opacity = if fullscreen && self.image.is_some() && self.error.is_none() {
-            self.fullscreen.opacity()
-        } else {
-            1.
-        };
-        let toolbar = row()
-            .p_2()
-            .gap_2()
-            .bg(color(Role::Panel))
-            .child(action_button(
-                "open",
-                "Open video…",
-                ButtonVariant::Primary,
-                availability(!self.picker),
-                cx.listener(|v, _, _, cx| v.browse(false, cx)),
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .truncate()
-                    .child(self.snapshot.title.clone()),
-            )
-            .child(action_button(
-                "fullscreen",
-                if window.is_fullscreen() {
-                    "Exit fullscreen"
-                } else {
-                    "Fullscreen"
-                },
-                secondary,
-                ActionAvailability::Ready,
-                cx.listener(|v, _, w, cx| v.toggle_fullscreen(w, cx)),
-            ));
+        let opacity =
+            if fullscreen && self.image.is_some() && self.error.is_none() && !self.more_open {
+                self.fullscreen.opacity()
+            } else {
+                1.
+            };
+        let toolbar = self.chrome(window, cx);
         let viewport = div()
             .flex_1()
             .min_h(px(0.))
@@ -436,13 +529,12 @@ impl gpui::Render for VideoView {
                     col()
                         .items_center()
                         .gap_2()
-                        .child(div().text_size(px(22.)).child("Baby Dragon Video"))
                         .child(div().text_color(color(Role::Muted)).child(status.clone())),
                 )
             });
         let transport = col()
-            .p_3()
-            .gap_2()
+            .p_2()
+            .gap_1()
             .bg(color(Role::Panel))
             .child(
                 row()
@@ -480,59 +572,20 @@ impl gpui::Render for VideoView {
                         }),
                     ))
                     .child(div().flex_1())
-                    .child(action_button(
-                        "subtitles",
-                        "Subtitles…",
-                        secondary,
-                        availability(ready && !self.picker),
-                        cx.listener(|v, _, _, cx| v.browse(true, cx)),
-                    ))
-                    .child(action_button(
-                        "cycle-sub",
-                        if self.snapshot.subtitle_track.is_some() {
-                            "CC on"
-                        } else {
-                            "CC off"
+                    .when(
+                        self.error.is_some()
+                            || self.snapshot.error.is_some()
+                            || self.snapshot.phase == Phase::Ended,
+                        |d| {
+                            d.child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .text_color(color(Role::Muted))
+                                    .child(status),
+                            )
                         },
-                        secondary,
-                        availability(ready),
-                        cx.listener(|v, _, _, cx| v.action(Action::CycleSubtitle, cx)),
-                    ))
-                    .child(action_button(
-                        "audio",
-                        self.snapshot
-                            .audio_track
-                            .map_or("Audio track".into(), |id| format!("Audio {id}")),
-                        secondary,
-                        availability(ready),
-                        cx.listener(|v, _, _, cx| v.action(Action::CycleAudio, cx)),
-                    ))
-                    .child(action_button(
-                        "speed",
-                        format!("{:.2}×", self.snapshot.speed),
-                        secondary,
-                        availability(ready),
-                        cx.listener(|v, _, _, cx| {
-                            let n = if v.snapshot.speed >= 2. {
-                                0.75
-                            } else if v.snapshot.speed < 1. {
-                                1.
-                            } else {
-                                v.snapshot.speed + 0.25
-                            };
-                            v.action(Action::Speed(n), cx)
-                        }),
-                    )),
-            )
-            .child(
-                row()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .truncate()
-                            .text_color(color(Role::Muted))
-                            .child(status),
                     )
                     .child(action_button(
                         "mute",
@@ -572,6 +625,15 @@ impl gpui::Render for VideoView {
         let root = keyboard_group(col())
             .track_focus(&self.focus)
             .relative()
+            .when(
+                !fullscreen
+                    && !window.is_maximized()
+                    && matches!(
+                        window.window_decorations(),
+                        gpui::Decorations::Client { .. }
+                    ),
+                |d| d.rounded_xl().overflow_hidden(),
+            )
             .size_full()
             .bg(if fullscreen {
                 gpui::rgb(0).into()
@@ -582,7 +644,7 @@ impl gpui::Render for VideoView {
             .gap(px(0.))
             .on_key_down(cx.listener(Self::key))
             .on_mouse_move(cx.listener(Self::motion));
-        if fullscreen {
+        let root = if fullscreen {
             root.child(viewport).when(opacity > 0., |d| {
                 d.child(
                     toolbar
@@ -604,11 +666,26 @@ impl gpui::Render for VideoView {
                 )
             })
         } else {
-            root.child(self.chrome(window))
-                .child(toolbar)
+            root.child(toolbar)
                 .child(viewport)
                 .child(transport)
                 .children(resize_grips(window))
-        }
+        };
+        root.when(self.more_open, |d| {
+            d.child(gpui::deferred(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(px(bd_gui::HEADER_HEIGHT + 1.))
+                    .bottom_0()
+                    .occlude()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|v, _, w, cx| v.dismiss_more(w, cx)),
+                    ),
+            ))
+            .child(gpui::deferred(self.more(window, cx)).with_priority(1))
+        })
     }
 }

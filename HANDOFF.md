@@ -1,6 +1,16 @@
 # Development checkpoint · 0.5.0-dev
 
-## Gallery screenshot
+## Calm unified header
+Open and the movie title share the 42px window header with Fullscreen, More
+and native window controls. The movie gains the space previously consumed by
+an extra toolbar and status row. Secondary subtitle/audio/speed commands are
+available in the anchored menu, while the timeline, playback, skips and
+volume remain directly accessible. Actual private Wayland hamburger
+open/dismiss, fullscreen overlay geometry/idle fade, volume click, Escape
+and playing-frame checks pass. The new README capture is the silent Dusk
+fixture, not personal media.
+
+## Previous gallery screenshot (historical)
 
 The README now shows an actual paused player capture of the park scene from
 *Good Will Hunting* (1997), at the user’s request. The original movie was
