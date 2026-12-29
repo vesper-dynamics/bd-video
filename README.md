@@ -2,8 +2,10 @@
   <img src="assets/repo-mark.svg" width="96" alt="Baby Dragon Video mark">
   <h1>Baby Dragon Video</h1>
   <p>A native, local-first movie player for Vesper Linux.</p>
-  <img src="assets/screenshots/main.png" alt="Baby Dragon Video playing a silent Vesper Dusk demonstration clip" width="960">
+  <img src="assets/screenshots/main.png" alt="Baby Dragon Video displaying a paused scene from Good Will Hunting (1997)" width="960">
 </div>
+
+<sub>Actual player capture of a single frame from <em>Good Will Hunting</em> (1997), shown to demonstrate the interface. Film content belongs to its respective rights holders and is not covered by the project license; the movie and soundtrack are not distributed here.</sub>
 
 ## Watch something
 
@@ -45,7 +47,8 @@ Codec support follows the installed libmpv/FFmpeg build.
 `./scripts/check` runs formatting, strict Clippy, tests, docs and an isolated
 synthetic MP4 + subtitle decoding/control smoke test. Optional
 `./scripts/visual-smoke` uses a fresh private nested compositor; its silent
-Vesper Dusk clip produces the actual screenshot above.
+Vesper Dusk clip produces a reproducible synthetic screenshot for regression testing. The README
+image is a separate, user-selected paused movie capture from an isolated session.
 
 This is a development checkpoint: the fixed bounded software-rendered
 viewport is currently 1280×720; hardware video decode, full-resolution video,

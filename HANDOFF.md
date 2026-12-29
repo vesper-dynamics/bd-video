@@ -1,5 +1,14 @@
 # Development checkpoint · 0.5.0-dev
 
+## Gallery screenshot
+
+The README now shows an actual paused player capture of the park scene from
+*Good Will Hunting* (1997), at the user’s request. The original movie was
+opened through a private read-only bind mount with a neutral filename, null
+audio output, and isolated Wayland compositor. Only the single interface
+screenshot is included; the movie file, original path, soundtrack and other
+frames are not distributed. The film image is not part of the MIT license.
+
 ## Fullscreen correction
 
 The actual fullscreen client fills the output with aspect-preserving letterboxing.
@@ -21,6 +30,6 @@ Clippy, tests, build, docs and desktop entry validation passed.
 
 A separate private nested Wayland session rendered a silent ten-second
 Vesper Dusk movie. Actual pointer click on Play changed video pixels between
-captures; the README screenshot comes from that run. Neither physical audio
+captures; the original synthetic README screenshot came from that run. Neither physical audio
 nor native DRM, hardware decode, high-resolution/HDR or full codec coverage
 has been verified. No actual media or host session was touched.
