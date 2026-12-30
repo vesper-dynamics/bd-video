@@ -21,5 +21,5 @@ exec unshare --user --map-root-user --mount --net --pid --fork --kill-child --mo
   runtime=$(mktemp -d /tmp/bd-panel-layout-smoke.XXXXXX)
   mkdir -m700 "$runtime/run"
   mkdir "$work"/{home,config,cache,data}
-  env -i PATH=/usr/bin:/bin HOME="$work/home" XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_RUNTIME_DIR="$runtime/run" DBUS_SYSTEM_BUS_ADDRESS=unix:path="$work/no-system-bus" BD_VIDEO_TEST=private BD_LAYOUT_SMOKE=private BD_APPEARANCE_CAPTURE=private LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=offscreen WORK="$work" ROOT="$1" TARGET="$2" LOGS="$3" timeout -k 3s 55s "$1/../baby-dragon/scripts/private-bus" bash "$1/scripts/visual-runtime"
+  env -i PATH=/usr/bin:/bin HOME="$work/home" XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_RUNTIME_DIR="$runtime/run" DBUS_SYSTEM_BUS_ADDRESS=unix:path="$work/no-system-bus" BD_VIDEO_TEST=private BD_LAYOUT_SMOKE=private BD_APPEARANCE_CAPTURE=private LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json QT_QPA_PLATFORM=offscreen WORK="$work" ROOT="$1" TARGET="$2" LOGS="$3" timeout -k 3s 70s "$1/../baby-dragon/scripts/private-bus" bash "$1/scripts/visual-runtime"
 ' bash "$root" "$target" "$logs"

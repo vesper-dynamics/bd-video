@@ -43,3 +43,17 @@ Vesper Dusk movie. Actual pointer click on Play changed video pixels between
 captures; the original synthetic README screenshot came from that run. Neither physical audio
 nor native DRM, hardware decode, high-resolution/HDR or full codec coverage
 has been verified. No actual media or host session was touched.
+
+## 2026-12-30 · Picture-first media chrome
+
+Normal and fullscreen windows now use the same content-first view: a left
+anchored compact menu/open-file capsule, a real drag handle and native window
+controls, a contextual timeline and floating volume, transport and fullscreen
+islands. Shared `bd-gui` controls and ContextChrome supply gentle timed motion,
+reduced-motion snapping and labelled icon actions. Paused/empty/error/menu/drag
+states hold controls open; playing idle fades them and removes hit targets.
+The timeline previews while scrubbing and commits the seek on release.
+Strict check and native null-output audio-track/decode smoke passed; private
+Wayland verified menu dismissal without playing, fullscreen placement, volume,
+pause, playback, idle hide, reveal and Escape. The capture is generated silent
+Vesper Dusk media. Physical sound and hardware media decoding are unverified.

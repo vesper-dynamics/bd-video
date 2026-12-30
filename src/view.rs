@@ -1,8 +1,11 @@
 //! Shared native shell around one video surface. Host actions are deliberate.
-use crate::fullscreen::Controls;
 use bd_gui::{
     ActionAvailability, ButtonVariant, Icon, Role, action_button, col, color, drag_spacer,
-    icon_button, keyboard_group, resize_grips, row, titlebar_shell,
+    icon_button, keyboard_group, resize_grips, row,
+};
+use bd_gui::{
+    media_controls::{media_island, transport_button},
+    motion::ContextChrome,
 };
 use bd_video::{
     media,
@@ -50,9 +53,16 @@ pub struct VideoView {
     error: Option<String>,
     picker: bool,
     seek_bounds: Rc<Cell<Bounds<Pixels>>>,
-    fullscreen: Controls,
+    chrome: ContextChrome,
+    controls_hovered: bool,
+    window_hovered: bool,
+    chrome_was_visible: bool,
+    seek_preview: Option<f64>,
+    seeking: bool,
+    volume_bounds: Rc<Cell<Bounds<Pixels>>>,
     pointer: Option<Point<Pixels>>,
     more_open: bool,
+    menu_dismissed_at: Option<Instant>,
     focus: FocusHandle,
 }
 impl VideoView {
@@ -72,9 +82,16 @@ impl VideoView {
             error: None,
             picker: false,
             seek_bounds: Rc::new(Cell::new(Bounds::default())),
-            fullscreen: Controls::default(),
+            chrome: ContextChrome::new(Instant::now()),
+            controls_hovered: false,
+            window_hovered: false,
+            chrome_was_visible: true,
+            seek_preview: None,
+            seeking: false,
+            volume_bounds: Default::default(),
             pointer: None,
             more_open: false,
+            menu_dismissed_at: None,
             focus,
         };
         if let Some(path) = path {
@@ -97,20 +114,26 @@ impl VideoView {
         view
     }
     fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let chrome_changed = self.fullscreen.tick(Instant::now());
-        // Restore focus before the transient controls disappear from the tree;
-        // otherwise a clicked button can strand keyboard focus on a removed
-        // element and the Escape shortcut will no longer reach the player.
-        if chrome_changed
-            && self.fullscreen.opacity() == 0.
-            && window.is_fullscreen()
-            && !self.more_open
-            && self.image.is_some()
-            && self.error.is_none()
-            && !self.picker
-        {
+        let hovered = window.is_window_hovered();
+        if self.window_hovered && !hovered {
+            self.controls_hovered = false;
+            self.seek_preview = None;
+            self.seeking = false;
+            self.chrome.leave();
+        }
+        self.window_hovered = hovered;
+        let now = Instant::now();
+        let chrome_changed = self.chrome.update(
+            now,
+            Duration::from_millis(2400),
+            self.chrome_pinned(),
+            cx.reduce_motion(),
+        );
+        let visible = self.chrome.opacity(now) > 0.;
+        if self.chrome_was_visible && !visible {
             window.focus(&self.focus, cx);
         }
+        self.chrome_was_visible = visible;
         let (snapshot, frame) = self.player.read();
         if snapshot.request != self.request {
             if chrome_changed {
@@ -135,7 +158,21 @@ impl VideoView {
             cx.notify();
         }
     }
+    fn chrome_pinned(&self) -> bool {
+        !self.frame_ready()
+            || self.snapshot.paused
+            || self.snapshot.phase == Phase::Ended
+            || self.controls_hovered
+            || self.picker
+            || self.more_open
+            || self.seeking
+            || self.error.is_some()
+            || self.snapshot.error.is_some()
+    }
     pub fn open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.chrome.interact(Instant::now());
+        self.seek_preview = None;
+        self.seeking = false;
         match self.player.open(path.clone()) {
             Ok(id) => {
                 self.request = id;
@@ -158,6 +195,7 @@ impl VideoView {
         if !self.ready() {
             return;
         }
+        self.chrome.interact(Instant::now());
         self.error = self.player.action(self.request, action).err();
         cx.notify();
     }
@@ -210,16 +248,20 @@ impl VideoView {
         .detach();
         cx.notify();
     }
-    fn motion(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if window.is_fullscreen() && self.pointer != Some(event.position) {
+    fn motion(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.pointer != Some(event.position) {
             self.pointer = Some(event.position);
-            self.fullscreen.reveal(Instant::now());
+            self.chrome.interact(Instant::now());
             cx.notify();
         }
     }
     fn toggle_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.more_open {
+            self.menu_dismissed_at = Some(Instant::now());
+        }
         self.more_open = false;
         window.focus(&self.focus, cx);
+        self.chrome.interact(Instant::now());
         window.toggle_fullscreen();
         cx.notify();
     }
@@ -252,60 +294,111 @@ impl VideoView {
                 _ => return,
             }
         }
+        self.chrome.interact(Instant::now());
+        cx.notify();
         window.prevent_default();
         cx.stop_propagation();
     }
+    fn seek_at(bounds: Bounds<Pixels>, position: Point<Pixels>, duration: f64) -> Option<f64> {
+        let width = f32::from(bounds.size.width);
+        (width > 1.).then(|| {
+            duration * f64::from(((f32::from(position.x - bounds.origin.x)) / width).clamp(0., 1.))
+        })
+    }
     fn seek(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let duration = self.snapshot.duration;
-        let progress = duration.map_or(0., |d| (self.snapshot.position / d).clamp(0., 1.) as f32);
-        let bounds = self.seek_bounds.clone();
+        let position = if self.seeking {
+            self.seek_preview.unwrap_or(self.snapshot.position)
+        } else {
+            self.snapshot.position
+        };
+        let progress = duration.map_or(0., |d| (position / d).clamp(0., 1.) as f32);
         let paint = self.seek_bounds.clone();
         let request = self.request;
+        let active = self.seek_preview.is_some();
+        let preview = self.seek_preview;
         div()
             .id("seek-video")
+            .relative()
             .flex_1()
-            .h(px(20.))
+            .h(px(24.))
             .when(duration.is_some(), |d| d.cursor_pointer())
+            .on_hover(cx.listener(|v, over: &bool, _, cx| {
+                if !over && !v.seeking {
+                    v.seek_preview = None;
+                    cx.notify();
+                }
+            }))
+            .on_mouse_move(cx.listener(move |v, e: &MouseMoveEvent, _, cx| {
+                if request == v.request
+                    && let Some(total) = duration
+                {
+                    v.seek_preview = Self::seek_at(v.seek_bounds.get(), e.position, total);
+                    cx.notify();
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |view, e: &gpui::MouseDownEvent, _, cx| {
-                    if request != view.request {
-                        return;
+                cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| {
+                    if request == v.request
+                        && let Some(total) = duration
+                    {
+                        v.seeking = true;
+                        v.seek_preview = Self::seek_at(v.seek_bounds.get(), e.position, total);
+                        cx.notify();
                     }
-                    let Some(total) = duration else {
-                        return;
-                    };
-                    let b = bounds.get();
-                    let w = f32::from(b.size.width);
-                    if w > 1. {
-                        let fraction =
-                            ((f32::from(e.position.x) - f32::from(b.origin.x)) / w).clamp(0., 1.);
-                        view.action(Action::Seek(total * f64::from(fraction)), cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |v, e: &gpui::MouseUpEvent, _, cx| {
+                    if v.seeking
+                        && request == v.request
+                        && let Some(total) = duration
+                        && let Some(at) = Self::seek_at(v.seek_bounds.get(), e.position, total)
+                    {
+                        v.action(Action::Seek(at), cx);
                     }
+                    v.seeking = false;
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|v, _, _, cx| {
+                    v.seeking = false;
+                    v.seek_preview = None;
+                    cx.notify();
                 }),
             )
             .child(
                 canvas(
                     move |b, _, _| paint.set(b),
                     move |b, (), w, _| {
-                        let y = b.origin.y + (b.size.height - px(6.)) * 0.5;
-                        let track = Bounds::new(point(b.origin.x, y), size(b.size.width, px(6.)));
-                        w.paint_quad(fill(track, color(Role::Raised)).corner_radii(px(3.)));
-                        let width = b.size.width * progress;
-                        if width > px(0.5) {
+                        let height = px(if active { 7. } else { 4. });
+                        let y = b.origin.y + (b.size.height - height) * 0.5;
+                        w.paint_quad(
+                            fill(
+                                Bounds::new(point(b.origin.x, y), size(b.size.width, height)),
+                                color(Role::Raised),
+                            )
+                            .corner_radii(height / 2.),
+                        );
+                        let elapsed = b.size.width * progress;
+                        if elapsed > px(0.5) {
                             w.paint_quad(
                                 fill(
-                                    Bounds::new(point(b.origin.x, y), size(width, px(6.))),
+                                    Bounds::new(point(b.origin.x, y), size(elapsed, height)),
                                     color(Role::Accent),
                                 )
-                                .corner_radii(px(3.)),
+                                .corner_radii(height / 2.),
                             );
                         }
-                        if duration.is_some() {
+                        if active {
                             w.paint_quad(
                                 fill(
                                     Bounds::new(
-                                        point(b.origin.x + width - px(5.), y - px(2.)),
+                                        point(b.origin.x + elapsed - px(5.), y - px(2.)),
                                         size(px(10.), px(10.)),
                                     ),
                                     color(Role::Accent),
@@ -317,84 +410,123 @@ impl VideoView {
                 )
                 .size_full(),
             )
+            .when_some(preview, |d, at| {
+                d.child(
+                    div()
+                        .absolute()
+                        .right_0()
+                        .bottom(px(26.))
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .bg(color(Role::Panel))
+                        .text_size(px(12.))
+                        .child(timestamp(at)),
+                )
+            })
+    }
+    fn volume_slider(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let paint = self.volume_bounds.clone();
+        let request = self.request;
+        let value = self.snapshot.volume.clamp(0., 100.) as f32 / 100.;
+        div()
+            .id("video-volume")
+            .relative()
+            .w(px(75.))
+            .h(px(22.))
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .w_full()
+                    .h(px(7.))
+                    .rounded_full()
+                    .bg(color(Role::Raised))
+                    .child(
+                        div()
+                            .h_full()
+                            .rounded_full()
+                            .w(gpui::relative(value))
+                            .bg(color(Role::Accent)),
+                    ),
+            )
+            .child(
+                canvas(move |b, _, _| paint.set(b), |_, (), _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| {
+                    if request == v.request
+                        && let Some(at) = Self::seek_at(v.volume_bounds.get(), e.position, 100.)
+                    {
+                        v.action(Action::Volume(at), cx);
+                    }
+                }),
+            )
     }
     fn dismiss_more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.more_open = false;
         window.focus(&self.focus, cx);
-        self.fullscreen.reveal(Instant::now());
+        self.chrome.interact(Instant::now());
         cx.notify();
     }
 
-    fn chrome(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let fullscreen = window.is_fullscreen();
-        let client = !fullscreen
+    fn header(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let client = !window.is_fullscreen()
             && matches!(
                 window.window_decorations(),
                 gpui::Decorations::Client { .. }
             );
-        titlebar_shell()
-            .when(client && !window.is_maximized(), |d| d.rounded_t_xl())
+        row()
+            .w_full()
+            .h(px(54.))
+            .px_3()
+            .gap_2()
             .child(
-                icon_button("more", Icon::Menu, "Menu", self.more_open).on_click(cx.listener(
-                    |v, _, w, cx| {
-                        if v.more_open {
-                            v.dismiss_more(w, cx);
-                        } else {
-                            v.more_open = true;
-                            cx.notify();
-                        }
-                    },
-                )),
-            )
-            .child(action_button(
-                "open",
-                "Open",
-                ButtonVariant::Ghost,
-                availability(!self.picker),
-                cx.listener(|v, _, w, cx| {
-                    v.dismiss_more(w, cx);
-                    v.browse(false, cx)
-                }),
-            ))
-            .child(
-                drag_spacer(client)
-                    .min_w(px(64.))
-                    .items_center()
-                    .flex()
-                    .px_2()
-                    .overflow_hidden()
+                media_island()
                     .child(
-                        div()
-                            .min_w(px(0.))
-                            .truncate()
-                            .text_color(color(Role::Body))
-                            .child(if self.snapshot.title.is_empty() {
-                                "Video".into()
-                            } else {
-                                self.snapshot.title.clone()
+                        icon_button("more", Icon::Menu, "More", self.more_open).on_click(
+                            cx.listener(|v, _, w, cx| {
+                                if v.more_open {
+                                    v.dismiss_more(w, cx);
+                                } else {
+                                    v.more_open = true;
+                                    cx.notify();
+                                }
                             }),
-                    ),
+                        ),
+                    )
+                    .child(transport_button(
+                        "open",
+                        Icon::Files,
+                        "Open video · Ctrl+O",
+                        false,
+                        !self.picker,
+                        cx.listener(|v, _, w, cx| {
+                            v.dismiss_more(w, cx);
+                            v.browse(false, cx);
+                        }),
+                    ))
+                    .child(div().max_w(px(220.)).truncate().text_size(px(13.)).child(
+                        if self.snapshot.phase == Phase::Empty {
+                            "Video".into()
+                        } else {
+                            self.snapshot.title.clone()
+                        },
+                    )),
             )
-            .child(
-                icon_button(
-                    "fullscreen",
-                    Icon::Expand,
-                    if fullscreen {
-                        "Exit fullscreen · Esc"
-                    } else {
-                        "Fullscreen · F"
-                    },
-                    fullscreen,
-                )
-                .on_click(cx.listener(|v, _, w, cx| v.toggle_fullscreen(w, cx))),
-            )
+            .child(drag_spacer(client).flex_1().min_w(px(32.)))
             .when(client, |d| {
-                d.child(bd_gui::header_window_buttons(window, |_, w, _| {
-                    w.remove_window()
-                }))
+                d.child(
+                    media_island().child(bd_gui::header_window_buttons(window, |_, w, _| {
+                        w.remove_window()
+                    })),
+                )
             })
     }
-
     fn more(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ready = self.ready();
         let ghost = ButtonVariant::Ghost;
@@ -402,7 +534,7 @@ impl VideoView {
             .id("more-menu")
             .absolute()
             .left(px(8.))
-            .top(px(bd_gui::HEADER_HEIGHT + 2.))
+            .top(px(57.))
             .w(px(230.))
             .max_h((window.viewport_size().height - px(92.)).max(px(100.)))
             .overflow_y_scroll()
@@ -464,52 +596,42 @@ impl VideoView {
 }
 impl gpui::Render for VideoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = Instant::now();
+        self.chrome.update(
+            now,
+            Duration::from_millis(2400),
+            self.chrome_pinned(),
+            cx.reduce_motion(),
+        );
+        if self.chrome.moving(now) && !cx.reduce_motion() {
+            window.request_animation_frame();
+        }
+        let opacity = self.chrome.opacity(now);
         let ready = self.ready();
-        let secondary = ButtonVariant::Ghost;
-        let status = self
+        let fullscreen = window.is_fullscreen();
+        let play = self.snapshot.paused || self.snapshot.phase == Phase::Ended;
+        let error = self
             .error
             .as_deref()
             .or(self.snapshot.error.as_deref())
-            .unwrap_or(match self.snapshot.phase {
-                Phase::Empty => "Open a local movie to begin.",
-                Phase::Loading => "Loading video…",
-                Phase::Ready => {
-                    if self.snapshot.paused {
-                        "Paused"
-                    } else {
-                        "Playing"
-                    }
-                }
-                Phase::Ended => "End of video",
-                Phase::Failed => "Could not play this video.",
-            })
-            .to_owned();
-        let label = if self.snapshot.phase == Phase::Ended {
-            "Replay"
-        } else if self.snapshot.paused {
-            "Play"
-        } else {
-            "Pause"
-        };
-        let fullscreen = window.is_fullscreen();
-        self.fullscreen.sync(fullscreen);
-        // Preserve a usable Open/Exit button if no movie has been rendered.
-        let opacity =
-            if fullscreen && self.image.is_some() && self.error.is_none() && !self.more_open {
-                self.fullscreen.opacity()
-            } else {
-                1.
-            };
-        let toolbar = self.chrome(window, cx);
+            .map(str::to_owned);
+        let status = error.clone().unwrap_or_else(|| {
+            match self.snapshot.phase {
+                Phase::Loading => "Opening…",
+                Phase::Failed => "Could not play this video",
+                _ => "Open a video",
+            }
+            .into()
+        });
         let viewport = div()
-            .flex_1()
-            .min_h(px(0.))
-            .w_full()
+            .id("movie")
+            .absolute()
+            .inset_0()
+            .bg(gpui::rgb(0))
             .overflow_hidden()
-            .bg(gpui::rgb(0x000000))
             .flex()
-            .justify_center()
             .items_center()
+            .justify_center()
             .when_some(self.image.clone(), |d, image| {
                 d.child(img(image).size_full().object_fit(gpui::ObjectFit::Contain))
             })
@@ -517,103 +639,171 @@ impl gpui::Render for VideoView {
                 d.child(
                     col()
                         .items_center()
-                        .gap_2()
-                        .child(div().text_color(color(Role::Muted)).child(status.clone())),
+                        .gap_3()
+                        .child(bd_gui::icon_view(Icon::Play, 48., Role::Muted))
+                        .child(div().text_color(gpui::rgb(0xf1f1f1)).child(status.clone()))
+                        .when(self.snapshot.phase != Phase::Loading, |d| {
+                            d.child(action_button(
+                                "open-empty",
+                                "Open video",
+                                ButtonVariant::Primary,
+                                availability(!self.picker),
+                                cx.listener(|v, _, _, cx| v.browse(false, cx)),
+                            ))
+                        }),
                 )
-            });
+            })
+            .when(ready, |d| {
+                d.cursor_pointer()
+                    .on_click(cx.listener(|v, e: &gpui::ClickEvent, w, cx| {
+                        let now = Instant::now();
+                        let p = e.position();
+                        // Absolute sibling chrome can receive the same native pointer
+                        // event. Never let a transport/header/menu click reach playback.
+                        let on_chrome = v.chrome.opacity(now) > 0.
+                            && (p.y < px(56.) || p.y > w.viewport_size().height - px(112.));
+                        let dismissed = v.menu_dismissed_at.is_some_and(|t| {
+                            now.saturating_duration_since(t) < Duration::from_millis(300)
+                        });
+                        if !on_chrome && !v.more_open && !dismissed {
+                            v.action(Action::Toggle, cx);
+                        }
+                    }))
+            })
+            .on_scroll(cx.listener(|v, e: &gpui::ScrollEvent, _, cx| {
+                let delta = match e.delta {
+                    gpui::ScrollDelta::Pixels(p) => f32::from(p.y) / 12.,
+                    gpui::ScrollDelta::Lines(p) => p.y,
+                };
+                if delta.abs() > 0.01 {
+                    v.action(
+                        Action::Volume(v.snapshot.volume + f64::from(delta.clamp(-3., 3.)) * 5.),
+                        cx,
+                    );
+                    cx.stop_propagation();
+                }
+            }));
         let transport = col()
-            .p_2()
-            .gap_1()
-            .bg(color(Role::Panel))
+            .gap_2()
+            .px_3()
+            .pb_3()
             .child(
-                row()
-                    .gap_3()
-                    .child(timestamp(self.snapshot.position))
+                media_island()
+                    .child(
+                        div()
+                            .w(px(46.))
+                            .text_size(px(12.))
+                            .text_color(color(Role::Body))
+                            .child(timestamp(self.snapshot.position)),
+                    )
                     .child(self.seek(cx))
-                    .child(self.snapshot.duration.map_or("--:--".into(), timestamp)),
+                    .child(
+                        div()
+                            .w(px(46.))
+                            .text_right()
+                            .text_size(px(12.))
+                            .text_color(color(Role::Body))
+                            .child(self.snapshot.duration.map_or("--:--".into(), timestamp)),
+                    ),
             )
             .child(
                 row()
+                    .w_full()
+                    .justify_between()
+                    .items_center()
                     .gap_2()
-                    .child(action_button(
-                        "play",
-                        label,
-                        ButtonVariant::Primary,
-                        availability(ready),
-                        cx.listener(|v, _, _, cx| v.action(Action::Toggle, cx)),
-                    ))
-                    .child(action_button(
-                        "back",
-                        "−10 s",
-                        secondary,
-                        availability(ready),
-                        cx.listener(|v, _, _, cx| {
-                            v.action(Action::Seek((v.snapshot.position - 10.).max(0.)), cx)
-                        }),
-                    ))
-                    .child(action_button(
-                        "next",
-                        "+10 s",
-                        secondary,
-                        availability(ready),
-                        cx.listener(|v, _, _, cx| {
-                            v.action(Action::Seek(v.snapshot.position + 10.), cx)
-                        }),
-                    ))
-                    .child(div().flex_1())
-                    .when(
-                        self.error.is_some()
-                            || self.snapshot.error.is_some()
-                            || self.snapshot.phase == Phase::Ended,
-                        |d| {
-                            d.child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .truncate()
-                                    .text_color(color(Role::Muted))
-                                    .child(status),
-                            )
-                        },
+                    .child(
+                        row().flex_1().min_w(px(0.)).justify_start().child(
+                            media_island()
+                                .child(transport_button(
+                                    "mute",
+                                    if self.snapshot.muted {
+                                        Icon::SpeakerMuted
+                                    } else {
+                                        Icon::Speaker
+                                    },
+                                    if self.snapshot.muted {
+                                        "Unmute · M"
+                                    } else {
+                                        "Mute · M"
+                                    },
+                                    false,
+                                    ready,
+                                    cx.listener(|v, _, _, cx| v.action(Action::Mute, cx)),
+                                ))
+                                .when(f32::from(window.viewport_size().width) >= 600., |d| {
+                                    d.child(self.volume_slider(cx))
+                                })
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .child(format!("{:.0}%", self.snapshot.volume)),
+                                ),
+                        ),
                     )
-                    .child(action_button(
-                        "mute",
-                        if self.snapshot.muted {
-                            "Unmute"
-                        } else {
-                            "Mute"
-                        },
-                        secondary,
-                        availability(ready),
-                        cx.listener(|v, _, _, cx| v.action(Action::Mute, cx)),
-                    ))
-                    .child(action_button(
-                        "volume-down",
-                        "−",
-                        secondary,
-                        availability(ready),
-                        cx.listener(|v, _, _, cx| {
-                            v.action(Action::Volume(v.snapshot.volume - 5.), cx)
-                        }),
-                    ))
-                    .child(format!("{:.0}%", self.snapshot.volume))
-                    .child(action_button(
-                        "volume-up",
-                        "+",
-                        secondary,
-                        availability(ready),
-                        cx.listener(|v, _, _, cx| {
-                            v.action(Action::Volume(v.snapshot.volume + 5.), cx)
-                        }),
-                    )),
+                    .child(
+                        media_island()
+                            .child(transport_button(
+                                "back",
+                                Icon::Replay10,
+                                "Back ten seconds",
+                                false,
+                                ready,
+                                cx.listener(|v, _, _, cx| {
+                                    v.action(Action::Seek((v.snapshot.position - 10.).max(0.)), cx)
+                                }),
+                            ))
+                            .child(transport_button(
+                                "play",
+                                if play { Icon::Play } else { Icon::Pause },
+                                if play {
+                                    "Play · Space"
+                                } else {
+                                    "Pause · Space"
+                                },
+                                true,
+                                ready,
+                                cx.listener(|v, _, _, cx| v.action(Action::Toggle, cx)),
+                            ))
+                            .child(transport_button(
+                                "forward",
+                                Icon::Forward10,
+                                "Forward ten seconds",
+                                false,
+                                ready,
+                                cx.listener(|v, _, _, cx| {
+                                    v.action(Action::Seek(v.snapshot.position + 10.), cx)
+                                }),
+                            )),
+                    )
+                    .child(
+                        row()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .justify_end()
+                            .child(media_island().child(transport_button(
+                                "fullscreen",
+                                if fullscreen {
+                                    Icon::Restore
+                                } else {
+                                    Icon::Expand
+                                },
+                                if fullscreen {
+                                    "Exit fullscreen · Esc"
+                                } else {
+                                    "Fullscreen · F"
+                                },
+                                false,
+                                true,
+                                cx.listener(|v, _, w, cx| v.toggle_fullscreen(w, cx)),
+                            ))),
+                    ),
             );
-
-        // Both fullscreen bars are overlays: the image never changes size as
-        // they appear or fade away. At zero opacity they do not exist, so there
-        // are no invisible hit targets.
-        let root = keyboard_group(col())
+        let header = self.header(window, cx);
+        let root = keyboard_group(div())
             .track_focus(&self.focus)
             .relative()
+            .size_full()
             .when(
                 !fullscreen
                     && !window.is_maximized()
@@ -623,55 +813,76 @@ impl gpui::Render for VideoView {
                     ),
                 |d| d.rounded_xl().overflow_hidden(),
             )
-            .size_full()
-            .bg(if fullscreen {
-                gpui::rgb(0).into()
-            } else {
-                bd_gui::canvas_bg()
-            })
+            .bg(gpui::rgb(0))
             .text_color(color(Role::Body))
-            .gap(px(0.))
             .on_key_down(cx.listener(Self::key))
-            .on_mouse_move(cx.listener(Self::motion));
-        let root = if fullscreen {
-            root.child(viewport).when(opacity > 0., |d| {
+            .on_mouse_move(cx.listener(Self::motion))
+            .child(viewport)
+            .when(opacity > 0., |d| {
                 d.child(
-                    toolbar
+                    header
                         .absolute()
                         .top_0()
                         .left_0()
                         .right_0()
                         .opacity(opacity)
-                        .on_mouse_move(cx.listener(Self::motion)),
+                        .id("video-header-overlay")
+                        .on_hover(cx.listener(|v, over: &bool, _, cx| {
+                            v.controls_hovered = *over;
+                            v.chrome.interact(Instant::now());
+                            cx.notify();
+                        })),
                 )
-                .child(
-                    transport
+                .when(ready, |d| {
+                    d.child(
+                        transport
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .opacity(opacity)
+                            .id("video-controls-overlay")
+                            .on_hover(cx.listener(|v, over: &bool, _, cx| {
+                                v.controls_hovered = *over;
+                                v.chrome.interact(Instant::now());
+                                cx.notify();
+                            })),
+                    )
+                })
+            })
+            .when_some(error.filter(|_| self.image.is_some()), |d, e| {
+                d.child(
+                    div()
                         .absolute()
-                        .bottom_0()
-                        .left_0()
-                        .right_0()
-                        .opacity(opacity)
-                        .on_mouse_move(cx.listener(Self::motion)),
+                        .top(px(64.))
+                        .left_3()
+                        .right_3()
+                        .p_2()
+                        .rounded_md()
+                        .bg(color(Role::Panel))
+                        .text_color(color(Role::Error))
+                        .child(e),
                 )
             })
-        } else {
-            root.child(toolbar)
-                .child(viewport)
-                .child(transport)
-                .children(resize_grips(window))
-        };
+            .when(!fullscreen && opacity > 0., |d| {
+                d.children(resize_grips(window))
+            });
         root.when(self.more_open, |d| {
             d.child(gpui::deferred(
                 div()
                     .absolute()
                     .left_0()
                     .right_0()
-                    .top(px(bd_gui::HEADER_HEIGHT + 1.))
+                    .top(px(54.))
                     .bottom_0()
                     .occlude()
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|v, _, w, cx| v.dismiss_more(w, cx)),
+                        cx.listener(|v, _, w, cx| {
+                            v.dismiss_more(w, cx);
+                            w.prevent_default();
+                            cx.stop_propagation();
+                        }),
                     ),
             ))
             .child(gpui::deferred(self.more(window, cx)).with_priority(1))

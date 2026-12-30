@@ -9,7 +9,7 @@
 
 ## Watch something
 
-A focused GPUI window on the shared Baby Dragon interface and theme.
+The picture is the window. Floating controls reveal on interaction and fade while playing; paused video keeps its controls. The hamburger and open-file icon stay together, and the timeline never changes picture geometry. A focused GPUI window on the shared Baby Dragon interface and theme.
 libmpv handles media timing, demuxing, codecs, audio and subtitles; the app
 owns the controls, window and rendering.
 
@@ -34,9 +34,7 @@ cargo build --locked
 ```
 
 Space toggles playback; Left/Right seek, F toggles fullscreen, Esc exits it,
-M mutes, and Ctrl+O opens a file. Movies open paused. Fullscreen uses the
-whole output with aspect-preserving letterboxing. Move the mouse to reveal
-the controls; after a short idle delay they fade away without resizing the movie.
+M mutes, and Ctrl+O opens a file. Movies open paused. Both normal and fullscreen views use aspect-preserving letterboxing. Move the mouse to reveal the controls; after a short idle delay while playing, they fade without resizing the movie. Press the picture to play or pause, or drag the timeline to seek.
 
 The desktop entry and scalable icon are in `assets/`. They may be staged
 with the Baby Dragon suite; no installation or default-app change is automatic.

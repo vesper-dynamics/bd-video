@@ -7,8 +7,8 @@
 - `backend/mpv.rs`: the sole unsafe FFI boundary; libmpv lifecycle, asynchronous
   commands, property/event handling and software rendering. Disables automatic
   config/scripts, network references, playlists and playback-state writes.
-- `fullscreen.rs`: side-effect-free fullscreen overlay visibility, timed fade
-  and deterministic state test; view restores keyboard focus before hiding.
+- Shared `bd_gui::motion::ContextChrome`: side-effect-free contextual overlay visibility,
+  interruptible entry/exit and reduced motion; view restores focus before hiding.
 - `view.rs`: shared native GUI, controls, timeline, status and GPU presentation
   of bounded decoded CPU frames. Old GPUI image resources are released.
 - `main.rs`: explicit startup argument or selection, app lifecycle, isolated

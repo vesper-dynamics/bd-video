@@ -1,5 +1,4 @@
 //! Native application and deliberate local fixture entry points.
-mod fullscreen;
 mod view;
 use bd_video::playback::Action;
 use gpui::{App, AppContext};
@@ -13,7 +12,7 @@ fn main() {
         match arg.to_str() {
             Some("--help" | "-h") => {
                 println!(
-                    "bd-video [VIDEO]\nLocal movies: Open, Space play/pause, Left/Right seek, Up/Down volume, M mute, F fullscreen, Esc exit fullscreen, Ctrl+O open. No downloads or writes."
+                    "bd-video [VIDEO]\nLocal movies: Open, Space play/pause, Left/Right seek, Up/Down or wheel volume, M mute, F fullscreen, Esc exit fullscreen, Ctrl+O open. No downloads or writes."
                 );
                 return;
             }
