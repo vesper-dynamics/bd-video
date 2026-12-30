@@ -57,7 +57,7 @@ fn main() {
             }
         })
         .detach();
-        bd_gui::start_theme_sync(cx, bd_gui::DesktopTheme::Vesper, None);
+        bd_gui::start_theme_sync(cx, bd_gui::DesktopTheme::Dark, None);
         let spec = bd_gui::AppWindowSpec::standard("org.babydragon.video").unwrap();
         let fixture_path = path.clone();
         let opening = cx.open_window(spec.options(cx, None), move |w, cx| {

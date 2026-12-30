@@ -334,6 +334,18 @@ impl VideoView {
             );
         titlebar_shell()
             .when(client && !window.is_maximized(), |d| d.rounded_t_xl())
+            .child(
+                icon_button("more", Icon::Menu, "Menu", self.more_open).on_click(cx.listener(
+                    |v, _, w, cx| {
+                        if v.more_open {
+                            v.dismiss_more(w, cx);
+                        } else {
+                            v.more_open = true;
+                            cx.notify();
+                        }
+                    },
+                )),
+            )
             .child(action_button(
                 "open",
                 "Open",
@@ -346,7 +358,7 @@ impl VideoView {
             ))
             .child(
                 drag_spacer(client)
-                    .min_w(px(0.))
+                    .min_w(px(64.))
                     .items_center()
                     .flex()
                     .px_2()
@@ -376,18 +388,6 @@ impl VideoView {
                 )
                 .on_click(cx.listener(|v, _, w, cx| v.toggle_fullscreen(w, cx))),
             )
-            .child(
-                icon_button("more", Icon::Menu, "More actions", self.more_open).on_click(
-                    cx.listener(|v, _, w, cx| {
-                        if v.more_open {
-                            v.dismiss_more(w, cx);
-                        } else {
-                            v.more_open = true;
-                            cx.notify();
-                        }
-                    }),
-                ),
-            )
             .when(client, |d| {
                 d.child(bd_gui::header_window_buttons(window, |_, w, _| {
                     w.remove_window()
@@ -398,24 +398,15 @@ impl VideoView {
     fn more(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ready = self.ready();
         let ghost = ButtonVariant::Ghost;
-        bd_gui::card()
+        bd_gui::header_menu_dropdown()
             .id("more-menu")
             .absolute()
-            .right(if window.is_fullscreen() {
-                px(8.)
-            } else {
-                bd_gui::header_menu_right(window)
-            })
-            .top(px(bd_gui::HEADER_HEIGHT + 1.))
+            .left(px(8.))
+            .top(px(bd_gui::HEADER_HEIGHT + 2.))
             .w(px(230.))
             .max_h((window.viewport_size().height - px(92.)).max(px(100.)))
             .overflow_y_scroll()
             .occlude()
-            .shadow_lg()
-            .p_2()
-            .gap_1()
-            .flex()
-            .flex_col()
             .child(action_button(
                 "subtitles",
                 "Open subtitles…",
@@ -426,38 +417,36 @@ impl VideoView {
                     v.browse(true, cx)
                 }),
             ))
-            .child(action_button(
+            .child(bd_gui::menu_value_row(
                 "cycle-sub",
+                "Subtitles",
                 if self.snapshot.subtitle_track.is_some() {
-                    "Subtitles on · Change"
+                    "On"
                 } else {
-                    "Subtitles off · Change"
+                    "Off"
                 },
-                ghost,
                 availability(ready),
                 cx.listener(|v, _, w, cx| {
                     v.dismiss_more(w, cx);
                     v.action(Action::CycleSubtitle, cx)
                 }),
             ))
-            .child(action_button(
+            .child(bd_gui::menu_value_row(
                 "audio",
+                "Audio",
                 self.snapshot
                     .audio_track
-                    .map_or("Audio track".into(), |id| {
-                        format!("Audio track {id} · Change")
-                    }),
-                ghost,
+                    .map_or("Default".into(), |id| format!("Track {id}")),
                 availability(ready),
                 cx.listener(|v, _, w, cx| {
                     v.dismiss_more(w, cx);
                     v.action(Action::CycleAudio, cx)
                 }),
             ))
-            .child(action_button(
+            .child(bd_gui::menu_value_row(
                 "speed",
-                format!("Speed {:.2}× · Change", self.snapshot.speed),
-                ghost,
+                "Speed",
+                format!("{:.2}×", self.snapshot.speed),
                 availability(ready),
                 cx.listener(|v, _, w, cx| {
                     v.dismiss_more(w, cx);
