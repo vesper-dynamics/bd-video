@@ -1,7 +1,13 @@
-# Work on bd-video
+# Working on bd-video
 
-Keep focused modules and shared bd-gui components. Read docs/architecture.md
-and HANDOFF.md first. No implicit media writes, URL playback, host session
-changes, or real media in tests. Raw libmpv FFI stays in src/backend/mpv.rs.
-Run ./scripts/check; use only the isolated visual smoke for visual tests.
-Review staged changes; use Agent and Requested-by commit trailers.
+Play local movies.
+
+Follow the [shared rules](../baby-dragon/AGENTS.md). [HANDOFF.md](HANDOFF.md) says what is true now.
+
+**Start in** [docs/architecture.md](docs/architecture.md).
+
+**Rules here**
+
+- Raw libmpv FFI stays in `src/backend/mpv.rs`.
+- No implicit media writes, URL playback or real media in tests.
+- Shared media controls come from bd-gui.
