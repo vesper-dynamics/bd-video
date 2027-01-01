@@ -299,7 +299,7 @@ impl VideoView {
         self.movie_click = self.movie_click.wrapping_add(1);
         window.focus(&self.focus, cx);
         self.chrome.interact(Instant::now());
-        window.toggle_fullscreen();
+        bd_gui::runtime::toggle_fullscreen(window);
         cx.notify();
     }
     /// Single clicks play/pause; a native double click changes fullscreen only.
@@ -366,7 +366,9 @@ impl VideoView {
                 "down" => self.action(Action::Volume(self.snapshot.volume - 5.), cx),
                 "m" => self.action(Action::Mute, cx),
                 "f" => self.toggle_fullscreen(window, cx),
-                "escape" if window.is_fullscreen() => self.toggle_fullscreen(window, cx),
+                "escape" if bd_gui::runtime::is_fullscreen(window) => {
+                    self.toggle_fullscreen(window, cx)
+                }
                 _ => return,
             }
         }
