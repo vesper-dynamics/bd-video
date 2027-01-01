@@ -1,12 +1,12 @@
 # bd-video · handoff
 
-Updated 2026-12-31.
+Updated 2027-01-01.
 
 ## True now
 
 - Plays local movies through libmpv, with tracks, subtitles, speed and seeking.
-- Controls float over the picture and fade; fullscreen fills the output.
-- Opens paused. Frames are decoded in software, up to 720p.
+- Controls float over the picture and fade; double-click toggles fullscreen, wheel adjusts volume or timeline.
+- Opens paused; clean empty view, grouped subtitles and shared Dragon default. Software frames up to 720p.
 
 ## Broken or untested
 

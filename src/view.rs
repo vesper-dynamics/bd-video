@@ -62,6 +62,8 @@ pub struct VideoView {
     volume_bounds: Rc<Cell<Bounds<Pixels>>>,
     pointer: Option<Point<Pixels>>,
     more_open: bool,
+    subtitles_open: bool,
+    movie_click: u64,
     menu_dismissed_at: Option<Instant>,
     focus: FocusHandle,
 }
@@ -91,6 +93,8 @@ impl VideoView {
             volume_bounds: Default::default(),
             pointer: None,
             more_open: false,
+            subtitles_open: false,
+            movie_click: 0,
             menu_dismissed_at: None,
             focus,
         };
@@ -173,6 +177,7 @@ impl VideoView {
         self.chrome.interact(Instant::now());
         self.seek_preview = None;
         self.seeking = false;
+        self.movie_click = self.movie_click.wrapping_add(1);
         match self.player.open(path.clone()) {
             Ok(id) => {
                 self.request = id;
@@ -195,6 +200,7 @@ impl VideoView {
         if !self.ready() {
             return;
         }
+        self.movie_click = self.movie_click.wrapping_add(1);
         self.chrome.interact(Instant::now());
         self.error = self.player.action(self.request, action).err();
         cx.notify();
@@ -260,17 +266,58 @@ impl VideoView {
             self.menu_dismissed_at = Some(Instant::now());
         }
         self.more_open = false;
+        self.subtitles_open = false;
+        self.movie_click = self.movie_click.wrapping_add(1);
         window.focus(&self.focus, cx);
         self.chrome.interact(Instant::now());
         window.toggle_fullscreen();
         cx.notify();
+    }
+    /// Single clicks play/pause; a native double click changes fullscreen only.
+    fn click_movie(&mut self, count: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.movie_click = self.movie_click.wrapping_add(1);
+        let click = self.movie_click;
+        match count {
+            1 => {
+                // GPUI's Linux double-click interval is 500 ms.
+                cx.spawn(async move |weak, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(500))
+                        .await;
+                    let _ = weak.update(cx, |v, cx| {
+                        if v.movie_click == click && !v.more_open {
+                            v.action(Action::Toggle, cx);
+                        }
+                    });
+                })
+                .detach();
+            }
+            2 => self.toggle_fullscreen(window, cx),
+            _ => {}
+        }
+    }
+    fn wheel_steps(event: &gpui::ScrollEvent) -> f64 {
+        let delta = match event.delta {
+            gpui::ScrollDelta::Pixels(p) => f32::from(p.y) / 12.,
+            gpui::ScrollDelta::Lines(p) => p.y,
+        };
+        f64::from(delta.clamp(-3., 3.))
+    }
+    fn wheel_volume(&mut self, event: &gpui::ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let delta = Self::wheel_steps(event);
+        if delta.abs() > 0.01 {
+            self.action(Action::AdjustVolume(delta * 5.), cx);
+            cx.stop_propagation();
+        }
     }
     fn key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if window.default_prevented() {
             return;
         }
         let k = &event.keystroke;
-        if k.key == "escape" && self.more_open {
+        if k.key == "escape" && self.subtitles_open {
+            self.subtitles_open = false;
+        } else if k.key == "escape" && self.more_open {
             self.dismiss_more(window, cx);
         } else if k.modifiers.control && k.key == "o" {
             self.dismiss_more(window, cx);
@@ -323,6 +370,13 @@ impl VideoView {
             .flex_1()
             .h(px(24.))
             .when(duration.is_some(), |d| d.cursor_pointer())
+            .on_scroll(cx.listener(|v, e: &gpui::ScrollEvent, _, cx| {
+                let steps = Self::wheel_steps(e);
+                if steps.abs() > 0.01 && v.snapshot.duration.is_some() {
+                    v.action(Action::SeekRelative(steps * 5.), cx);
+                    cx.stop_propagation();
+                }
+            }))
             .on_hover(cx.listener(|v, over: &bool, _, cx| {
                 if !over && !v.seeking {
                     v.seek_preview = None;
@@ -469,6 +523,8 @@ impl VideoView {
     }
     fn dismiss_more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.more_open = false;
+        self.subtitles_open = false;
+        self.movie_click = self.movie_click.wrapping_add(1);
         window.focus(&self.focus, cx);
         self.chrome.interact(Instant::now());
         cx.notify();
@@ -485,39 +541,42 @@ impl VideoView {
             .h(px(54.))
             .px_3()
             .gap_2()
-            .child(
-                media_island()
-                    .child(
-                        icon_button("more", Icon::Menu, "More", self.more_open).on_click(
+            .when(self.ready(), |header| {
+                header.child(
+                    media_island()
+                        .child(
+                            icon_button("more", Icon::Menu, "More", self.more_open).on_click(
+                                cx.listener(|v, _, w, cx| {
+                                    if v.more_open {
+                                        v.dismiss_more(w, cx);
+                                    } else {
+                                        v.more_open = true;
+                                        w.focus(&v.focus, cx);
+                                        cx.notify();
+                                    }
+                                }),
+                            ),
+                        )
+                        .child(transport_button(
+                            "open",
+                            Icon::Files,
+                            "Open video · Ctrl+O",
+                            false,
+                            !self.picker,
                             cx.listener(|v, _, w, cx| {
-                                if v.more_open {
-                                    v.dismiss_more(w, cx);
-                                } else {
-                                    v.more_open = true;
-                                    cx.notify();
-                                }
+                                v.dismiss_more(w, cx);
+                                v.browse(false, cx);
                             }),
+                        ))
+                        .child(
+                            div()
+                                .max_w(px(220.))
+                                .truncate()
+                                .text_size(px(13.))
+                                .child(self.snapshot.title.clone()),
                         ),
-                    )
-                    .child(transport_button(
-                        "open",
-                        Icon::Files,
-                        "Open video · Ctrl+O",
-                        false,
-                        !self.picker,
-                        cx.listener(|v, _, w, cx| {
-                            v.dismiss_more(w, cx);
-                            v.browse(false, cx);
-                        }),
-                    ))
-                    .child(div().max_w(px(220.)).truncate().text_size(px(13.)).child(
-                        if self.snapshot.phase == Phase::Empty {
-                            "Video".into()
-                        } else {
-                            self.snapshot.title.clone()
-                        },
-                    )),
-            )
+                )
+            })
             .child(drag_spacer(client).flex_1().min_w(px(32.)))
             .when(client, |d| {
                 d.child(
@@ -530,7 +589,12 @@ impl VideoView {
     fn more(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ready = self.ready();
         let ghost = ButtonVariant::Ghost;
-        bd_gui::header_menu_dropdown()
+        let subtitle_value = if self.snapshot.subtitle_track.is_some() {
+            "On"
+        } else {
+            "Off"
+        };
+        let menu = bd_gui::header_menu_dropdown()
             .id("more-menu")
             .absolute()
             .left(px(8.))
@@ -538,60 +602,83 @@ impl VideoView {
             .w(px(230.))
             .max_h((window.viewport_size().height - px(92.)).max(px(100.)))
             .overflow_y_scroll()
-            .occlude()
-            .child(action_button(
-                "subtitles",
-                "Open subtitles…",
-                ghost,
-                availability(ready && !self.picker),
-                cx.listener(|v, _, w, cx| {
-                    v.dismiss_more(w, cx);
-                    v.browse(true, cx)
-                }),
-            ))
-            .child(bd_gui::menu_value_row(
-                "cycle-sub",
-                "Subtitles",
-                if self.snapshot.subtitle_track.is_some() {
-                    "On"
+            .occlude();
+        if self.subtitles_open {
+            return menu
+                .child(
+                    row()
+                        .child(
+                            icon_button("subtitles-back", Icon::Back, "Back", false).on_click(
+                                cx.listener(|v, _, w, cx| {
+                                    v.subtitles_open = false;
+                                    w.focus(&v.focus, cx);
+                                    cx.notify();
+                                }),
+                            ),
+                        )
+                        .child(div().child("Subtitles")),
+                )
+                .child(bd_gui::menu_value_row(
+                    "cycle-sub",
+                    "Track",
+                    subtitle_value,
+                    availability(ready),
+                    cx.listener(|v, _, w, cx| {
+                        w.focus(&v.focus, cx);
+                        v.action(Action::CycleSubtitle, cx);
+                    }),
+                ))
+                .child(action_button(
+                    "subtitles",
+                    "Open file…",
+                    ghost,
+                    availability(ready && !self.picker),
+                    cx.listener(|v, _, w, cx| {
+                        v.dismiss_more(w, cx);
+                        v.browse(true, cx)
+                    }),
+                ));
+        }
+        menu.child(bd_gui::menu_value_row(
+            "subtitle-menu",
+            "Subtitles",
+            subtitle_value,
+            availability(ready),
+            cx.listener(|v, _, w, cx| {
+                v.subtitles_open = true;
+                w.focus(&v.focus, cx);
+                cx.notify();
+            }),
+        ))
+        .child(bd_gui::menu_value_row(
+            "audio",
+            "Audio",
+            self.snapshot
+                .audio_track
+                .map_or("Default".into(), |id| format!("Track {id}")),
+            availability(ready),
+            cx.listener(|v, _, w, cx| {
+                v.dismiss_more(w, cx);
+                v.action(Action::CycleAudio, cx)
+            }),
+        ))
+        .child(bd_gui::menu_value_row(
+            "speed",
+            "Speed",
+            format!("{:.2}×", self.snapshot.speed),
+            availability(ready),
+            cx.listener(|v, _, w, cx| {
+                v.dismiss_more(w, cx);
+                let n = if v.snapshot.speed >= 2. {
+                    0.75
+                } else if v.snapshot.speed < 1. {
+                    1.
                 } else {
-                    "Off"
-                },
-                availability(ready),
-                cx.listener(|v, _, w, cx| {
-                    v.dismiss_more(w, cx);
-                    v.action(Action::CycleSubtitle, cx)
-                }),
-            ))
-            .child(bd_gui::menu_value_row(
-                "audio",
-                "Audio",
-                self.snapshot
-                    .audio_track
-                    .map_or("Default".into(), |id| format!("Track {id}")),
-                availability(ready),
-                cx.listener(|v, _, w, cx| {
-                    v.dismiss_more(w, cx);
-                    v.action(Action::CycleAudio, cx)
-                }),
-            ))
-            .child(bd_gui::menu_value_row(
-                "speed",
-                "Speed",
-                format!("{:.2}×", self.snapshot.speed),
-                availability(ready),
-                cx.listener(|v, _, w, cx| {
-                    v.dismiss_more(w, cx);
-                    let n = if v.snapshot.speed >= 2. {
-                        0.75
-                    } else if v.snapshot.speed < 1. {
-                        1.
-                    } else {
-                        v.snapshot.speed + 0.25
-                    };
-                    v.action(Action::Speed(n), cx)
-                }),
-            ))
+                    v.snapshot.speed + 0.25
+                };
+                v.action(Action::Speed(n), cx)
+            }),
+        ))
     }
 }
 impl gpui::Render for VideoView {
@@ -619,7 +706,7 @@ impl gpui::Render for VideoView {
             match self.snapshot.phase {
                 Phase::Loading => "Opening…",
                 Phase::Failed => "Could not play this video",
-                _ => "Open a video",
+                _ => "",
             }
             .into()
         });
@@ -640,12 +727,13 @@ impl gpui::Render for VideoView {
                     col()
                         .items_center()
                         .gap_3()
-                        .child(bd_gui::icon_view(Icon::Play, 48., Role::Muted))
-                        .child(div().text_color(gpui::rgb(0xf1f1f1)).child(status.clone()))
+                        .when(!status.is_empty(), |d| {
+                            d.child(div().text_color(gpui::rgb(0xf1f1f1)).child(status.clone()))
+                        })
                         .when(self.snapshot.phase != Phase::Loading, |d| {
                             d.child(action_button(
                                 "open-empty",
-                                "Open video",
+                                "Open",
                                 ButtonVariant::Primary,
                                 availability(!self.picker),
                                 cx.listener(|v, _, _, cx| v.browse(false, cx)),
@@ -666,23 +754,11 @@ impl gpui::Render for VideoView {
                             now.saturating_duration_since(t) < Duration::from_millis(300)
                         });
                         if !on_chrome && !v.more_open && !dismissed {
-                            v.action(Action::Toggle, cx);
+                            v.click_movie(e.click_count(), w, cx);
                         }
                     }))
             })
-            .on_scroll(cx.listener(|v, e: &gpui::ScrollEvent, _, cx| {
-                let delta = match e.delta {
-                    gpui::ScrollDelta::Pixels(p) => f32::from(p.y) / 12.,
-                    gpui::ScrollDelta::Lines(p) => p.y,
-                };
-                if delta.abs() > 0.01 {
-                    v.action(
-                        Action::Volume(v.snapshot.volume + f64::from(delta.clamp(-3., 3.)) * 5.),
-                        cx,
-                    );
-                    cx.stop_propagation();
-                }
-            }));
+            .on_scroll(cx.listener(Self::wheel_volume));
         let transport = col()
             .gap_2()
             .px_3()
@@ -715,6 +791,8 @@ impl gpui::Render for VideoView {
                     .child(
                         row().flex_1().min_w(px(0.)).justify_start().child(
                             media_island()
+                                .id("volume-island")
+                                .on_scroll(cx.listener(Self::wheel_volume))
                                 .child(transport_button(
                                     "mute",
                                     if self.snapshot.muted {

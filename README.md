@@ -15,8 +15,8 @@ owns the controls, window and rendering.
 
 - Open a local movie (MP4, MKV, WebM, MOV, AVI and other common containers).
 - Play/pause, seek on the timeline, skip ten seconds, adjust volume and mute.
-- Fullscreen; playback speed, audio-track selection and subtitle cycling live in the hamburger menu.
-- Explicit external SRT, ASS, SSA and WebVTT subtitle selection.
+- Double-click the picture for fullscreen; playback speed, audio and subtitle options live in the hamburger menu.
+- External SRT, ASS, SSA and WebVTT selection lives inside Subtitles.
 - No accounts, network streaming, history, automatic scanning or media edits.
 
 ## Build and try
@@ -34,7 +34,7 @@ cargo build --locked
 ```
 
 Space toggles playback; Left/Right seek, F toggles fullscreen, Esc exits it,
-M mutes, and Ctrl+O opens a file. Movies open paused. Both normal and fullscreen views use aspect-preserving letterboxing. Move the mouse to reveal the controls; after a short idle delay while playing, they fade without resizing the movie. Press the picture to play or pause, or drag the timeline to seek.
+M mutes, and Ctrl+O opens a file. Movies open paused. Both normal and fullscreen views use aspect-preserving letterboxing. Move the mouse to reveal the controls; after a short idle delay while playing, they fade without resizing the movie. Click the picture to play or pause, double-click for fullscreen, or drag the timeline to seek. The wheel changes volume over the picture or volume island, and seeks over the timeline.
 
 The desktop entry and scalable icon are in `assets/`. They may be staged
 with the Baby Dragon suite; no installation or default-app change is automatic.
@@ -44,8 +44,7 @@ Codec support follows the installed libmpv/FFmpeg build.
 
 `./scripts/check` runs formatting, strict Clippy, tests, docs and an isolated
 synthetic MP4 + subtitle decoding/control smoke test. Optional
-`./scripts/visual-smoke` uses a fresh private nested compositor; its silent
-Vesper Dusk clip produces a reproducible synthetic screenshot for regression testing. The README image is the paused fixture capture.
+`./scripts/visual-smoke` uses bd-testkit with a silent synthetic clip and real pointer, wheel and keyboard input. The README image is a previous paused Vesper Dusk fixture capture.
 
 This is a development checkpoint: the fixed bounded software-rendered
 viewport is currently 1280×720; hardware video decode, full-resolution video,

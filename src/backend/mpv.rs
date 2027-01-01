@@ -152,6 +152,7 @@ impl Engine {
             (c"pause", c"yes"),
             (c"keep-open", c"yes"),
             (c"volume", c"70"),
+            (c"volume-max", c"100"),
             (c"demuxer-lavf-o", c"protocol_whitelist=file"),
         ] {
             // SAFETY: both static strings and the initialized allocation are valid.

@@ -61,7 +61,9 @@ impl Default for Snapshot {
 pub enum Action {
     Toggle,
     Seek(f64),
+    SeekRelative(f64),
     Volume(f64),
+    AdjustVolume(f64),
     Mute,
     Speed(f64),
     Subtitle(PathBuf),
@@ -151,6 +153,12 @@ fn update(engine: &Engine, action: Action, state: &Snapshot) -> Result<(), Strin
         Action::Seek(seconds) if seconds.is_finite() && seconds >= 0. => {
             let total = state.duration.ok_or("Duration unavailable")?;
             engine.command(&["seek", &seconds.min(total).to_string(), "absolute", "exact"])
+        }
+        Action::SeekRelative(seconds) if seconds.is_finite() && state.duration.is_some() => {
+            engine.command(&["seek", &seconds.to_string(), "relative", "exact"])
+        }
+        Action::AdjustVolume(delta) if delta.is_finite() => {
+            engine.command(&["add", "volume", &delta.to_string()])
         }
         Action::Volume(value) if value.is_finite() => {
             engine.command(&["set", "volume", &value.clamp(0., 100.).to_string()])

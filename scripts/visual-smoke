@@ -1,25 +1,98 @@
-#!/usr/bin/env bash
-# Actual video rendering in a disposable nested Wayland session.
-set -euo pipefail
-ulimit -c 0
-cd "$(dirname "$0")/.."
-root="$PWD"
-target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
-cargo build --locked
-(cd ../bd-desktop && CARGO_TARGET_DIR="$target" cargo build --locked --example appearance-capture --example overview-input)
-(cd ../bd-compositor && CARGO_TARGET_DIR="$target" cargo build --locked)
-mkdir -p "$root/target"
-logs=$(mktemp -d "$root/target/visual-smoke.XXXXXX")
-echo "Private video capture: $logs"
-exec unshare --user --map-root-user --mount --net --pid --fork --kill-child --mount-proc --propagation private bash -c '
-  set -euo pipefail
-  ulimit -c 0
-  test "$$" = 1
-  mount -t tmpfs -o mode=1777,size=256M tmpfs /tmp
-  mkdir -m1777 /tmp/.X11-unix
-  work=$(mktemp -d /tmp/bd-video-smoke.XXXXXX)
-  runtime=$(mktemp -d /tmp/bd-panel-layout-smoke.XXXXXX)
-  mkdir -m700 "$runtime/run"
-  mkdir "$work"/{home,config,cache,data}
-  env -i PATH=/usr/bin:/bin HOME="$work/home" XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" XDG_RUNTIME_DIR="$runtime/run" DBUS_SYSTEM_BUS_ADDRESS=unix:path="$work/no-system-bus" BD_VIDEO_TEST=private BD_LAYOUT_SMOKE=private BD_APPEARANCE_CAPTURE=private LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json QT_QPA_PLATFORM=offscreen WORK="$work" ROOT="$1" TARGET="$2" LOGS="$3" timeout -k 3s 70s "$1/../baby-dragon/scripts/private-bus" bash "$1/scripts/visual-runtime"
-' bash "$root" "$target" "$logs"
+#!/usr/bin/env python3
+"""Exercise real video input and contextual surfaces inside bd-testkit."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+from PIL import ImageChops
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bd-testkit"))
+from bd_testkit import run
+
+
+def changed(before, after):
+    return ImageChops.difference(before, after).getbbox() is not None
+
+
+def test(kit):
+    with tempfile.TemporaryDirectory(prefix="bd-video-smoke.", dir="/tmp") as work:
+        subprocess.run([kit.root / "scripts/fixture", work], check=True)
+        desktop = kit.desktop()
+        empty = desktop.app("bd-video", XDG_CURRENT_DESKTOP="KDE", XDG_SESSION_DESKTOP="plasma")
+        window, = desktop.windows(1)
+        window.image("empty")
+        empty.terminate()
+        desktop.windows(0)
+        desktop.app("bd-video", "--private-fixture", Path(work) / "fixture.mp4",
+                    BD_VIDEO_TEST="private", XDG_CURRENT_DESKTOP="KDE", XDG_SESSION_DESKTOP="plasma")
+        window, = desktop.windows(1)
+        time.sleep(1)
+        # Initialize pointer coordinates before checking the movie.
+        desktop.move(window.x + window.width // 2, window.y + window.height // 2)
+        time.sleep(.7)
+        box = (15, window.height - 65, 195, window.height - 8)
+        before = window.image("paused", box)
+        desktop.scroll(window.x + 90, window.y + window.height - 33, -15)
+        after = window.image("wheel-volume", box)
+        assert changed(before, after), "wheel over volume slider did not adjust it"
+        desktop.scroll(window.x + 90, window.y + window.height - 33, 15)
+        assert not changed(before, window.image("wheel-volume-back", box)), "reverse wheel did not restore volume"
+
+        # Timeline wheel moves the picture rather than the volume.
+        picture = (230, 120, window.width - 230, window.height - 125)
+        before_seek = window.image("before-wheel-seek", picture)
+        desktop.scroll(window.x + window.width // 2, window.y + window.height - 87, -3)
+        assert changed(before_seek, window.image("wheel-seek", picture)), "timeline wheel did not seek"
+        assert not changed(before, window.image("seek-volume-unchanged", box)), "timeline wheel changed volume"
+        window.click(75, window.height - 87)
+        time.sleep(.5)
+
+        # A double click on the picture enters fullscreen without starting playback.
+        x, y = window.x + window.width // 2, window.y + window.height // 2
+        desktop._input(desktop._at(x, y), "down:272", "wait:35", "up:272",
+                       "wait:90", "down:272", "wait:35", "up:272")
+        state = desktop.wait(lambda s: s["windows"][0]["placement"] == "fullscreen", "double-click fullscreen")
+        full, = desktop.windows(1)
+        assert (full.width, full.height) == (state["output_width"], state["output_height"])
+        picture = (230, 120, full.width - 230, full.height - 125)
+        paused = full.image("fullscreen-paused", picture)
+        time.sleep(.8)
+        assert not changed(paused, full.image("fullscreen-paused-later", picture)), "double click started playback"
+
+        # Escape, menu, submenu and return via the same native input path.
+        x, y = full.x + full.width // 2, full.y + full.height // 2
+        desktop._input(desktop._at(x, y), "down:272", "wait:35", "up:272",
+                       "wait:90", "down:272", "wait:35", "up:272")
+        desktop.wait(lambda s: s["windows"][0]["placement"] == "floating", "double-click exit fullscreen")
+        window, = desktop.windows(1)
+        window.click(window.width - 38, window.height - 33)
+        desktop.wait(lambda s: s["windows"][0]["placement"] == "fullscreen", "fullscreen button")
+        desktop.key("escape")
+        desktop.wait(lambda s: s["windows"][0]["placement"] == "floating", "escape fullscreen")
+        window, = desktop.windows(1)
+        window.click(36, 27)
+        desktop.move(window.x + window.width // 2, window.y + 100)
+        menu = window.image("menu", (8, 56, 240, 195))
+        window.click(80, 77)
+        desktop.move(window.x + window.width // 2, window.y + 100)
+        submenu = window.image("subtitles", (8, 56, 240, 195))
+        assert changed(menu, submenu), "subtitle submenu did not open"
+        desktop.key("escape")
+        assert not changed(menu, window.image("back-to-menu", (8, 56, 240, 195))), "escape did not return to menu"
+        desktop.key("escape")
+
+        # Single click still plays; chrome fades without changing the work area.
+        window.click(window.width // 2, window.height // 2)
+        time.sleep(.7)
+        first = window.image("playing")
+        time.sleep(2.8)
+        clean = window.image("clean")
+        assert changed(first.crop((230, 120, window.width - 230, window.height - 125)),
+                       clean.crop((230, 120, window.width - 230, window.height - 125))), "movie did not advance"
+        assert changed(first.crop((8, 0, 230, 54)), clean.crop((8, 0, 230, 54))), "header did not recede"
+        print("PASS native wheel volume and seek, fullscreen, pause preservation, subtitle submenu and chrome")
+
+
+run(test, {"bd-video": ["bd-video"]})
