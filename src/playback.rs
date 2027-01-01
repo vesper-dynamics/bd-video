@@ -25,6 +25,16 @@ pub enum Phase {
     Ended,
     Failed,
 }
+/// A real audio stream reported by the current media decoder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AudioTrack {
+    pub id: i64,
+    pub title: Option<String>,
+    pub language: Option<String>,
+    pub channels: Option<u32>,
+    pub default: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
     pub request: u64,
@@ -38,6 +48,7 @@ pub struct Snapshot {
     pub speed: f64,
     pub subtitle_track: Option<i64>,
     pub audio_track: Option<i64>,
+    pub audio_tracks: Vec<AudioTrack>,
     pub error: Option<String>,
 }
 impl Default for Snapshot {
@@ -54,6 +65,7 @@ impl Default for Snapshot {
             speed: 1.,
             subtitle_track: None,
             audio_track: None,
+            audio_tracks: Vec::new(),
             error: None,
         }
     }
@@ -68,7 +80,7 @@ pub enum Action {
     Speed(f64),
     Subtitle(PathBuf),
     CycleSubtitle,
-    CycleAudio,
+    SelectAudio(i64),
 }
 enum Message {
     Open(u64, PathBuf),
@@ -169,10 +181,19 @@ fn update(engine: &Engine, action: Action, state: &Snapshot) -> Result<(), Strin
         }
         Action::Subtitle(path) => engine.subtitle(&media::subtitle(&path)?),
         Action::CycleSubtitle => engine.command(&["cycle", "sid"]),
-        Action::CycleAudio => engine.command(&["cycle", "aid"]),
+        Action::SelectAudio(id) if state.audio_tracks.iter().any(|track| track.id == id) => {
+            engine.command(&["set", "aid", &id.to_string()])
+        }
         _ => Err("Invalid playback action".into()),
     }
 }
+fn refresh_audio(engine: &Engine, snapshot: &mut Snapshot) {
+    snapshot.audio_tracks = engine.audio_tracks();
+    snapshot.audio_track = engine
+        .selected_audio()
+        .filter(|id| snapshot.audio_tracks.iter().any(|track| track.id == *id));
+}
+
 fn work(
     rx: Receiver<Message>,
     state: Arc<Mutex<Shared>>,
@@ -233,7 +254,21 @@ fn work(
                     Event::Loaded => {
                         snap.phase = Phase::Ready;
                         snap.error = None;
+                        refresh_audio(e, &mut snap);
+                        // Prefer the decoder's real selection; recover a disabled
+                        // audio selection using the file's default or first stream.
+                        if snap.audio_track.is_none()
+                            && let Some(track) = snap
+                                .audio_tracks
+                                .iter()
+                                .find(|track| track.default)
+                                .or(snap.audio_tracks.first())
+                            && let Err(reason) = e.command(&["set", "aid", &track.id.to_string()])
+                        {
+                            snap.error = Some(reason);
+                        }
                     }
+                    Event::AudioTracksChanged => refresh_audio(e, &mut snap),
                     Event::Ended => {
                         snap.phase = Phase::Ended;
                         snap.paused = true;
@@ -249,7 +284,10 @@ fn work(
                     Event::Number(4, Some(n)) => snap.volume = n,
                     Event::Number(7, Some(n)) => snap.speed = n,
                     Event::Integer(8, track) => snap.subtitle_track = track.filter(|id| *id > 0),
-                    Event::Integer(9, track) => snap.audio_track = track.filter(|id| *id > 0),
+                    Event::Integer(9, track) => {
+                        snap.audio_track =
+                            track.filter(|id| snap.audio_tracks.iter().any(|t| t.id == *id));
+                    }
                     Event::Flag(3, Some(v)) => snap.paused = v,
                     Event::Flag(5, Some(v)) => snap.muted = v,
                     Event::Flag(6, Some(v)) => {

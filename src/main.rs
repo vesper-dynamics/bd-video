@@ -10,6 +10,10 @@ fn main() {
     let mut headless = false;
     for arg in std::env::args_os().skip(1) {
         match arg.to_str() {
+            Some("--version" | "-V") => {
+                println!("bd-video {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
             Some("--help" | "-h") => {
                 println!(
                     "bd-video [VIDEO]\nLocal movies: Open, Space play/pause, Left/Right seek, Up/Down or wheel volume, M mute, F or double-click fullscreen, Esc exit fullscreen, Ctrl+O open. No downloads or writes."
@@ -81,16 +85,24 @@ fn main() {
                             if stage == 0
                                 && v.frame_ready()
                                 && v.snapshot().duration.is_some()
-                                && v.snapshot().audio_track.is_some()
+                                && v.snapshot().audio_track == Some(1)
+                                && v.snapshot()
+                                    .audio_tracks
+                                    .iter()
+                                    .map(|track| track.id)
+                                    .collect::<Vec<_>>()
+                                    == [1, 2]
                             {
                                 let source = fixture_path.as_ref().expect("fixture path");
                                 v.action(Action::Subtitle(source.with_extension("srt")), cx);
+                                v.action(Action::SelectAudio(2), cx);
                                 v.action(Action::Volume(42.), cx);
                                 v.action(Action::Mute, cx);
                                 v.action(Action::Speed(1.25), cx);
                                 stage = 1;
                             } else if stage == 1
                                 && v.snapshot().subtitle_track.is_some()
+                                && v.snapshot().audio_track == Some(2)
                                 && (v.snapshot().volume - 42.).abs() < 0.1
                                 && v.snapshot().muted
                                 && (v.snapshot().speed - 1.25).abs() < 0.01
@@ -114,8 +126,21 @@ fn main() {
                                 && v.snapshot().request == 2
                                 && v.snapshot().paused
                                 && v.snapshot().subtitle_track.is_none()
+                                && v.snapshot().audio_track == Some(1)
+                                && v.snapshot().audio_tracks.len() == 2
                                 && !v.snapshot().muted
                                 && v.snapshot().position < 0.5
+                            {
+                                v.open(
+                                    fixture_path.as_ref().unwrap().with_file_name("silent.mp4"),
+                                    cx,
+                                );
+                                stage = 6;
+                            } else if stage == 6
+                                && v.frame_ready()
+                                && v.snapshot().request == 3
+                                && v.snapshot().audio_tracks.is_empty()
+                                && v.snapshot().audio_track.is_none()
                             {
                                 result.set(true);
                             }
@@ -141,7 +166,7 @@ fn main() {
             "Native playback/seek/pause fixture did not complete"
         );
         println!(
-            "PASS actual native video frame, audio/subtitle track, volume, mute, speed, seek, play, pause and replacement"
+            "PASS native playback, real default/alternate/no-audio tracks, subtitles, volume, mute, speed, seek, pause and replacement"
         );
     }
 }

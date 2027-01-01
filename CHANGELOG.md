@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1-dev
+
+- Independent video-player development version.
+- Content-first Dragon appearance, concise opening view and grouped subtitle options.
+- Double-click fullscreen and wheel adjustment for volume and timeline.
+- Actual audio track selection with default, alternate and no-audio handling.
+
 ## 0.5.0-dev
 
 - Native local movie player with shared appearance and libmpv playback.

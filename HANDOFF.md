@@ -4,7 +4,7 @@ Updated 2027-01-01.
 
 ## True now
 
-- Plays local movies through libmpv, with tracks, subtitles, speed and seeking.
+- Plays local movies through libmpv, with actual default/alternate audio tracks, subtitles, speed and seeking.
 - Controls float over the picture and fade; double-click toggles fullscreen, wheel adjusts volume or timeline.
 - Opens paused; clean empty view, grouped subtitles and shared Dragon default. Software frames up to 720p.
 

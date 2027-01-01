@@ -2,6 +2,7 @@
 //! one worker thread, and event data is copied before the next wait call.
 #![allow(unsafe_code)]
 
+use crate::playback::AudioTrack;
 use std::{
     ffi::{CStr, CString, c_char, c_double, c_int, c_void},
     os::unix::ffi::OsStrExt,
@@ -16,6 +17,7 @@ const SW_SIZE: c_int = 17;
 const SW_FORMAT: c_int = 18;
 const SW_STRIDE: c_int = 19;
 const SW_POINTER: c_int = 20;
+const FORMAT_NONE: c_int = 0;
 const FORMAT_FLAG: c_int = 3;
 const FORMAT_DOUBLE: c_int = 5;
 const FORMAT_INT64: c_int = 4;
@@ -81,6 +83,8 @@ unsafe extern "C" {
         name: *const c_char,
         format: c_int,
     ) -> c_int;
+    fn mpv_get_property_string(handle: *mut c_void, name: *const c_char) -> *mut c_char;
+    fn mpv_free(data: *mut c_void);
     fn mpv_wait_event(handle: *mut c_void, timeout: c_double) -> *const MpvEvent;
     fn mpv_error_string(error: c_int) -> *const c_char;
     fn mpv_render_context_create(
@@ -105,6 +109,7 @@ fn check(result: c_int, operation: &str) -> Result<(), String> {
 #[derive(Debug)]
 pub(crate) enum Event {
     Loaded,
+    AudioTracksChanged,
     Ended,
     Problem(String),
     Number(u64, Option<f64>),
@@ -150,6 +155,7 @@ impl Engine {
             (c"vo", c"libmpv"),
             (c"hwdec", c"no"),
             (c"pause", c"yes"),
+            (c"aid", c"auto"),
             (c"keep-open", c"yes"),
             (c"volume", c"70"),
             (c"volume-max", c"100"),
@@ -185,7 +191,8 @@ impl Engine {
             (6, c"eof-reached", FORMAT_FLAG),
             (7, c"speed", FORMAT_DOUBLE),
             (8, c"sid", FORMAT_INT64),
-            (9, c"aid", FORMAT_INT64),
+            (9, c"current-tracks/audio/id", FORMAT_INT64),
+            (10, c"track-list", FORMAT_NONE),
         ] {
             // SAFETY: handle lives for Engine, static property strings.
             check(
@@ -223,6 +230,47 @@ impl Engine {
         let path =
             CString::new(path.as_os_str().as_bytes()).map_err(|_| "Invalid subtitle path")?;
         self.command_owned(&[c"sub-add".to_owned(), path, c"select".to_owned()])
+    }
+
+    fn property(&self, name: &str) -> Option<String> {
+        let name = CString::new(name).ok()?;
+        // SAFETY: libmpv owns the returned allocation until mpv_free. Copy
+        // the property's string before freeing it on the same worker.
+        unsafe {
+            let result = mpv_get_property_string(self.handle, name.as_ptr());
+            if result.is_null() {
+                return None;
+            }
+            let value = CStr::from_ptr(result).to_string_lossy().into_owned();
+            mpv_free(result.cast());
+            Some(value)
+        }
+    }
+
+    pub fn selected_audio(&self) -> Option<i64> {
+        self.property("current-tracks/audio/id")?.parse().ok()
+    }
+
+    pub fn audio_tracks(&self) -> Vec<AudioTrack> {
+        let count = self
+            .property("track-list/count")
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(0);
+        (0..count)
+            .filter_map(|index| {
+                let value = |key: &str| self.property(&format!("track-list/{index}/{key}"));
+                if value("type")?.as_str() != "audio" {
+                    return None;
+                }
+                Some(AudioTrack {
+                    id: value("id")?.parse().ok()?,
+                    title: value("title").filter(|value| !value.is_empty()),
+                    language: value("lang").filter(|value| !value.is_empty()),
+                    channels: value("demux-channel-count").and_then(|value| value.parse().ok()),
+                    default: value("default").as_deref() == Some("yes"),
+                })
+            })
+            .collect()
     }
 
     pub fn event(&self) -> Option<Event> {
@@ -281,6 +329,7 @@ impl Engine {
                                 None
                             },
                         )),
+                        10 => Some(Event::AudioTracksChanged),
                         _ => Some(Event::Other),
                     }
                 }

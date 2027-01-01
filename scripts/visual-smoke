@@ -81,6 +81,24 @@ def test(kit):
         assert changed(menu, submenu), "subtitle submenu did not open"
         desktop.key("escape")
         assert not changed(menu, window.image("back-to-menu", (8, 56, 240, 195))), "escape did not return to menu"
+        # Audio opens a list of real tracks; selecting the alternate shows
+        # a different current value and selecting the first restores it.
+        window.click(80, 112)
+        desktop.move(window.x + window.width // 2, window.y + 100)
+        track_one = window.image("audio-tracks", (8, 56, 240, 195))
+        window.click(80, 140)
+        window.click(36, 27)
+        desktop.move(window.x + window.width // 2, window.y + 100)
+        alternate = window.image("alternate-track", (8, 56, 240, 195))
+        assert changed(menu, alternate), "alternate audio selection did not change current value"
+        window.click(80, 112)
+        desktop.move(window.x + window.width // 2, window.y + 100)
+        track_two = window.image("audio-alternate-selected", (8, 56, 240, 195))
+        assert changed(track_one, track_two), "selected audio row did not change"
+        window.click(80, 110)
+        window.click(36, 27)
+        desktop.move(window.x + window.width // 2, window.y + 100)
+        assert not changed(menu, window.image("original-track", (8, 56, 240, 195))), "default audio track did not restore"
         desktop.key("escape")
 
         # Single click still plays; chrome fades without changing the work area.
@@ -92,7 +110,7 @@ def test(kit):
         assert changed(first.crop((230, 120, window.width - 230, window.height - 125)),
                        clean.crop((230, 120, window.width - 230, window.height - 125))), "movie did not advance"
         assert changed(first.crop((8, 0, 230, 54)), clean.crop((8, 0, 230, 54))), "header did not recede"
-        print("PASS native wheel volume and seek, fullscreen, pause preservation, subtitle submenu and chrome")
+        print("PASS native wheel volume and seek, fullscreen, pause preservation, subtitle and audio menus and chrome")
 
 
 run(test, {"bd-video": ["bd-video"]})

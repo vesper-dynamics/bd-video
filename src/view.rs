@@ -9,7 +9,7 @@ use bd_gui::{
 };
 use bd_video::{
     media,
-    playback::{Action, FRAME_HEIGHT, FRAME_WIDTH, Phase, Player, Snapshot},
+    playback::{Action, AudioTrack, FRAME_HEIGHT, FRAME_WIDTH, Phase, Player, Snapshot},
 };
 use gpui::{
     Bounds, Context, Div, FocusHandle, MouseButton, MouseMoveEvent, PathPromptOptions, Pixels,
@@ -45,6 +45,33 @@ fn timestamp(seconds: f64) -> String {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MorePage {
+    Main,
+    Subtitles,
+    Audio,
+}
+
+fn audio_label(track: &AudioTrack) -> String {
+    let mut label = track
+        .title
+        .clone()
+        .unwrap_or_else(|| format!("Track {}", track.id));
+    if let Some(language) = &track.language {
+        label.push_str(&format!(" · {language}"));
+    }
+    if let Some(channels) = track.channels.filter(|channels| *channels > 0) {
+        label.push_str(match channels {
+            1 => " · Mono",
+            2 => " · Stereo",
+            6 => " · 5.1",
+            8 => " · 7.1",
+            _ => return format!("{label} · {channels} ch"),
+        });
+    }
+    label
+}
+
 pub struct VideoView {
     player: Player,
     request: u64,
@@ -62,7 +89,7 @@ pub struct VideoView {
     volume_bounds: Rc<Cell<Bounds<Pixels>>>,
     pointer: Option<Point<Pixels>>,
     more_open: bool,
-    subtitles_open: bool,
+    more_page: MorePage,
     movie_click: u64,
     menu_dismissed_at: Option<Instant>,
     focus: FocusHandle,
@@ -93,7 +120,7 @@ impl VideoView {
             volume_bounds: Default::default(),
             pointer: None,
             more_open: false,
-            subtitles_open: false,
+            more_page: MorePage::Main,
             movie_click: 0,
             menu_dismissed_at: None,
             focus,
@@ -266,7 +293,7 @@ impl VideoView {
             self.menu_dismissed_at = Some(Instant::now());
         }
         self.more_open = false;
-        self.subtitles_open = false;
+        self.more_page = MorePage::Main;
         self.movie_click = self.movie_click.wrapping_add(1);
         window.focus(&self.focus, cx);
         self.chrome.interact(Instant::now());
@@ -315,8 +342,8 @@ impl VideoView {
             return;
         }
         let k = &event.keystroke;
-        if k.key == "escape" && self.subtitles_open {
-            self.subtitles_open = false;
+        if k.key == "escape" && self.more_open && self.more_page != MorePage::Main {
+            self.more_page = MorePage::Main;
         } else if k.key == "escape" && self.more_open {
             self.dismiss_more(window, cx);
         } else if k.modifiers.control && k.key == "o" {
@@ -523,7 +550,7 @@ impl VideoView {
     }
     fn dismiss_more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.more_open = false;
-        self.subtitles_open = false;
+        self.more_page = MorePage::Main;
         self.movie_click = self.movie_click.wrapping_add(1);
         window.focus(&self.focus, cx);
         self.chrome.interact(Instant::now());
@@ -603,14 +630,14 @@ impl VideoView {
             .max_h((window.viewport_size().height - px(92.)).max(px(100.)))
             .overflow_y_scroll()
             .occlude();
-        if self.subtitles_open {
+        if self.more_page == MorePage::Subtitles {
             return menu
                 .child(
                     row()
                         .child(
                             icon_button("subtitles-back", Icon::Back, "Back", false).on_click(
                                 cx.listener(|v, _, w, cx| {
-                                    v.subtitles_open = false;
+                                    v.more_page = MorePage::Main;
                                     w.focus(&v.focus, cx);
                                     cx.notify();
                                 }),
@@ -639,13 +666,43 @@ impl VideoView {
                     }),
                 ));
         }
+        if self.more_page == MorePage::Audio {
+            return menu
+                .child(
+                    row()
+                        .child(
+                            icon_button("audio-back", Icon::Back, "Back", false).on_click(
+                                cx.listener(|v, _, w, cx| {
+                                    v.more_page = MorePage::Main;
+                                    w.focus(&v.focus, cx);
+                                    cx.notify();
+                                }),
+                            ),
+                        )
+                        .child(div().child("Audio")),
+                )
+                .children(self.snapshot.audio_tracks.iter().map(|track| {
+                    let id = track.id;
+                    let label = audio_label(track);
+                    bd_gui::list_row(
+                        ("audio-track", id as usize),
+                        self.snapshot.audio_track == Some(id),
+                    )
+                    .aria_label(label.clone())
+                    .child(div().truncate().child(label))
+                    .on_click(cx.listener(move |v, _, w, cx| {
+                        v.action(Action::SelectAudio(id), cx);
+                        v.dismiss_more(w, cx);
+                    }))
+                }));
+        }
         menu.child(bd_gui::menu_value_row(
             "subtitle-menu",
             "Subtitles",
             subtitle_value,
             availability(ready),
             cx.listener(|v, _, w, cx| {
-                v.subtitles_open = true;
+                v.more_page = MorePage::Subtitles;
                 w.focus(&v.focus, cx);
                 cx.notify();
             }),
@@ -654,12 +711,15 @@ impl VideoView {
             "audio",
             "Audio",
             self.snapshot
-                .audio_track
-                .map_or("Default".into(), |id| format!("Track {id}")),
-            availability(ready),
+                .audio_tracks
+                .iter()
+                .find(|track| Some(track.id) == self.snapshot.audio_track)
+                .map_or("None".into(), |track| format!("Track {}", track.id)),
+            availability(ready && !self.snapshot.audio_tracks.is_empty()),
             cx.listener(|v, _, w, cx| {
-                v.dismiss_more(w, cx);
-                v.action(Action::CycleAudio, cx)
+                v.more_page = MorePage::Audio;
+                w.focus(&v.focus, cx);
+                cx.notify();
             }),
         ))
         .child(bd_gui::menu_value_row(

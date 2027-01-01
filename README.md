@@ -15,7 +15,7 @@ owns the controls, window and rendering.
 
 - Open a local movie (MP4, MKV, WebM, MOV, AVI and other common containers).
 - Play/pause, seek on the timeline, skip ten seconds, adjust volume and mute.
-- Double-click the picture for fullscreen; playback speed, audio and subtitle options live in the hamburger menu.
+- Double-click the picture for fullscreen; playback speed, actual audio tracks and subtitle options live in the hamburger menu.
 - External SRT, ASS, SSA and WebVTT selection lives inside Subtitles.
 - No accounts, network streaming, history, automatic scanning or media edits.
 
