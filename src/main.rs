@@ -1,7 +1,7 @@
 //! Native application and deliberate local fixture entry points.
 mod view;
+use bd_gui::ui::{App, AppContext};
 use bd_video::playback::Action;
-use gpui::{App, AppContext};
 use std::{cell::Cell, path::PathBuf, rc::Rc, time::Duration};
 
 fn main() {
@@ -47,7 +47,7 @@ fn main() {
         std::process::exit(2);
     }
     let application = if headless {
-        gpui_platform::headless()
+        bd_gui::headless_application()
     } else {
         bd_gui::application()
     };
@@ -60,7 +60,7 @@ fn main() {
             }
         })
         .detach();
-        bd_gui::start_theme_sync(cx, bd_gui::DesktopTheme::Dragon, None);
+        bd_gui::start_theme_sync(cx);
         let spec = bd_gui::AppWindowSpec::standard("org.babydragon.video").unwrap();
         let fixture_path = path.clone();
         let opening = cx.open_window(spec.options(cx, None), move |w, cx| {

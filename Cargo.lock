@@ -551,8 +551,6 @@ name = "bd-video"
 version = "0.5.1"
 dependencies = [
  "bd-gui",
- "gpui",
- "gpui_platform",
  "image",
 ]
 

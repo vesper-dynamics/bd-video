@@ -1,19 +1,21 @@
 //! Shared native shell around one video surface. Host actions are deliberate.
 use bd_gui::{
     ActionAvailability, ButtonVariant, Icon, Role, action_button, col, color, drag_spacer,
-    icon_button, keyboard_group, resize_grips, row,
-};
-use bd_gui::{
+    icon_button, keyboard_group,
     media_controls::{media_island, transport_button},
     motion::ContextChrome,
+    prelude::*,
+    resize_grips, row,
+    ui::{
+        Bounds, ClickEvent, Context, Decorations, Div, FocusHandle, KeyDownEvent, MouseButton,
+        MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PathPromptOptions, Pixels, Point,
+        Render, RenderImage, ScrollDelta, ScrollEvent, Stateful, Window, canvas, deferred, div,
+        fill, img, point, px, relative, rgb, size,
+    },
 };
 use bd_video::{
     media,
     playback::{Action, AudioTrack, FRAME_HEIGHT, FRAME_WIDTH, Phase, Player, Snapshot},
-};
-use gpui::{
-    Bounds, Context, Div, FocusHandle, MouseButton, MouseMoveEvent, PathPromptOptions, Pixels,
-    Point, RenderImage, Stateful, Window, canvas, div, fill, img, point, prelude::*, px, size,
 };
 use image::{Frame, RgbaImage};
 use std::{
@@ -323,21 +325,21 @@ impl VideoView {
             _ => {}
         }
     }
-    fn wheel_steps(event: &gpui::ScrollEvent) -> f64 {
+    fn wheel_steps(event: &ScrollEvent) -> f64 {
         let delta = match event.delta {
-            gpui::ScrollDelta::Pixels(p) => f32::from(p.y) / 12.,
-            gpui::ScrollDelta::Lines(p) => p.y,
+            ScrollDelta::Pixels(p) => f32::from(p.y) / 12.,
+            ScrollDelta::Lines(p) => p.y,
         };
         f64::from(delta.clamp(-3., 3.))
     }
-    fn wheel_volume(&mut self, event: &gpui::ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn wheel_volume(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let delta = Self::wheel_steps(event);
         if delta.abs() > 0.01 {
             self.action(Action::AdjustVolume(delta * 5.), cx);
             cx.stop_propagation();
         }
     }
-    fn key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if window.default_prevented() {
             return;
         }
@@ -397,7 +399,7 @@ impl VideoView {
             .flex_1()
             .h(px(24.))
             .when(duration.is_some(), |d| d.cursor_pointer())
-            .on_scroll(cx.listener(|v, e: &gpui::ScrollEvent, _, cx| {
+            .on_scroll(cx.listener(|v, e: &ScrollEvent, _, cx| {
                 let steps = Self::wheel_steps(e);
                 if steps.abs() > 0.01 && v.snapshot.duration.is_some() {
                     v.action(Action::SeekRelative(steps * 5.), cx);
@@ -420,7 +422,7 @@ impl VideoView {
             }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| {
+                cx.listener(move |v, e: &MouseDownEvent, _, cx| {
                     if request == v.request
                         && let Some(total) = duration
                     {
@@ -432,7 +434,7 @@ impl VideoView {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(move |v, e: &gpui::MouseUpEvent, _, cx| {
+                cx.listener(move |v, e: &MouseUpEvent, _, cx| {
                     if v.seeking
                         && request == v.request
                         && let Some(total) = duration
@@ -528,7 +530,7 @@ impl VideoView {
                         div()
                             .h_full()
                             .rounded_full()
-                            .w(gpui::relative(value))
+                            .w(relative(value))
                             .bg(color(Role::Accent)),
                     ),
             )
@@ -539,7 +541,7 @@ impl VideoView {
             )
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| {
+                cx.listener(move |v, e: &MouseDownEvent, _, cx| {
                     if request == v.request
                         && let Some(at) = Self::seek_at(v.volume_bounds.get(), e.position, 100.)
                     {
@@ -559,10 +561,7 @@ impl VideoView {
 
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let client = !window.is_fullscreen()
-            && matches!(
-                window.window_decorations(),
-                gpui::Decorations::Client { .. }
-            );
+            && matches!(window.window_decorations(), Decorations::Client { .. });
         row()
             .w_full()
             .h(px(54.))
@@ -741,7 +740,7 @@ impl VideoView {
         ))
     }
 }
-impl gpui::Render for VideoView {
+impl Render for VideoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
         self.chrome.update(
@@ -774,13 +773,13 @@ impl gpui::Render for VideoView {
             .id("movie")
             .absolute()
             .inset_0()
-            .bg(gpui::rgb(0))
+            .bg(rgb(0))
             .overflow_hidden()
             .flex()
             .items_center()
             .justify_center()
             .when_some(self.image.clone(), |d, image| {
-                d.child(img(image).size_full().object_fit(gpui::ObjectFit::Contain))
+                d.child(img(image).size_full().object_fit(ObjectFit::Contain))
             })
             .when(self.image.is_none(), |d| {
                 d.child(
@@ -788,7 +787,7 @@ impl gpui::Render for VideoView {
                         .items_center()
                         .gap_3()
                         .when(!status.is_empty(), |d| {
-                            d.child(div().text_color(gpui::rgb(0xf1f1f1)).child(status.clone()))
+                            d.child(div().text_color(rgb(0xf1f1f1)).child(status.clone()))
                         })
                         .when(self.snapshot.phase != Phase::Loading, |d| {
                             d.child(action_button(
@@ -803,7 +802,7 @@ impl gpui::Render for VideoView {
             })
             .when(ready, |d| {
                 d.cursor_pointer()
-                    .on_click(cx.listener(|v, e: &gpui::ClickEvent, w, cx| {
+                    .on_click(cx.listener(|v, e: &ClickEvent, w, cx| {
                         let now = Instant::now();
                         let p = e.position();
                         // Absolute sibling chrome can receive the same native pointer
@@ -945,13 +944,10 @@ impl gpui::Render for VideoView {
             .when(
                 !fullscreen
                     && !window.is_maximized()
-                    && matches!(
-                        window.window_decorations(),
-                        gpui::Decorations::Client { .. }
-                    ),
+                    && matches!(window.window_decorations(), Decorations::Client { .. }),
                 |d| d.rounded_xl().overflow_hidden(),
             )
-            .bg(gpui::rgb(0))
+            .bg(rgb(0))
             .text_color(color(Role::Body))
             .on_key_down(cx.listener(Self::key))
             .on_mouse_move(cx.listener(Self::motion))
@@ -1006,7 +1002,7 @@ impl gpui::Render for VideoView {
                 d.children(resize_grips(window))
             });
         root.when(self.more_open, |d| {
-            d.child(gpui::deferred(
+            d.child(deferred(
                 div()
                     .absolute()
                     .left_0()
@@ -1023,7 +1019,7 @@ impl gpui::Render for VideoView {
                         }),
                     ),
             ))
-            .child(gpui::deferred(self.more(window, cx)).with_priority(1))
+            .child(deferred(self.more(window, cx)).with_priority(1))
         })
     }
 }
