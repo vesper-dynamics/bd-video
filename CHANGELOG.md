@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.1-dev
+## 0.5.1
 
 - Independent video-player development version.
 - Content-first Dragon appearance, concise opening view and grouped subtitle options.
