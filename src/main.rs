@@ -49,12 +49,12 @@ fn main() {
     let passed = Rc::new(Cell::new(false));
     let result = passed.clone();
     bd_gui::runtime::RuntimeApp::new()
-        .headless(headless)
-        .shutdown(bd_gui::runtime::ShutdownPolicy::WhenAllWindowsClosed)
+        .with_headless(headless)
+        .with_shutdown(bd_gui::runtime::ShutdownPolicy::WhenAllWindowsClosed)
         .run(move |cx: &mut App| {
             let spec = bd_gui::AppWindowSpec::standard("org.babydragon.video")
                 .unwrap()
-                .title("Baby Dragon Video");
+                .with_title("Baby Dragon Video");
             let fixture_path = path.clone();
             let opening = bd_gui::runtime::open_window(cx, &spec, move |w, cx| {
                 view::VideoView::new(path, fixture, w, cx)

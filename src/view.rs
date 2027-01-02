@@ -1,16 +1,15 @@
 //! Shared native shell around one video surface. Host actions are deliberate.
 use bd_gui::{
     ActionAvailability, ButtonVariant, Icon, Role, action_button, col, color, drag_spacer,
-    icon_button, keyboard_group,
-    media_controls::{media_island, transport_button},
-    motion::ContextChrome,
+    icon_button, keyboard_group, media_island,
+    motion::{ContextChrome, MotionPolicy},
     prelude::*,
-    resize_grips, row,
+    resize_grips, row, transport_button,
     ui::{
-        Bounds, ClickEvent, Context, Decorations, Div, FocusHandle, KeyDownEvent, MouseButton,
-        MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PathPromptOptions, Pixels, Point,
-        Render, RenderImage, ScrollDelta, ScrollEvent, Stateful, Window, canvas, deferred, div,
-        fill, img, point, px, relative, rgb, size,
+        Bounds, ClickEvent, Context, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
+        MouseMoveEvent, MouseUpEvent, ObjectFit, PathPromptOptions, Pixels, Point, Render,
+        RenderImage, ScrollDelta, ScrollEvent, Stateful, Window, canvas, deferred, div, fill, img,
+        point, px, relative, rgb, size,
     },
 };
 use bd_video::{
@@ -160,7 +159,7 @@ impl VideoView {
             now,
             Duration::from_millis(2400),
             self.chrome_pinned(),
-            cx.reduce_motion(),
+            MotionPolicy::from_app(cx),
         );
         let visible = self.chrome.opacity(now) > 0.;
         if self.chrome_was_visible && !visible {
@@ -299,7 +298,7 @@ impl VideoView {
         self.movie_click = self.movie_click.wrapping_add(1);
         window.focus(&self.focus, cx);
         self.chrome.interact(Instant::now());
-        bd_gui::runtime::toggle_fullscreen(window);
+        window.toggle_fullscreen();
         cx.notify();
     }
     /// Single clicks play/pause; a native double click changes fullscreen only.
@@ -366,9 +365,7 @@ impl VideoView {
                 "down" => self.action(Action::Volume(self.snapshot.volume - 5.), cx),
                 "m" => self.action(Action::Mute, cx),
                 "f" => self.toggle_fullscreen(window, cx),
-                "escape" if bd_gui::runtime::is_fullscreen(window) => {
-                    self.toggle_fullscreen(window, cx)
-                }
+                "escape" if window.is_fullscreen() => self.toggle_fullscreen(window, cx),
                 _ => return,
             }
         }
@@ -562,8 +559,7 @@ impl VideoView {
     }
 
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let client = !window.is_fullscreen()
-            && matches!(window.window_decorations(), Decorations::Client { .. });
+        let client = !window.is_fullscreen() && bd_gui::is_client_decorated(window);
         row()
             .w_full()
             .h(px(54.))
@@ -749,9 +745,9 @@ impl Render for VideoView {
             now,
             Duration::from_millis(2400),
             self.chrome_pinned(),
-            cx.reduce_motion(),
+            MotionPolicy::from_app(cx),
         );
-        if self.chrome.moving(now) && !cx.reduce_motion() {
+        if self.chrome.is_moving(now) && !cx.reduce_motion() {
             window.request_animation_frame();
         }
         let opacity = self.chrome.opacity(now);
@@ -944,9 +940,7 @@ impl Render for VideoView {
             .relative()
             .size_full()
             .when(
-                !fullscreen
-                    && !window.is_maximized()
-                    && matches!(window.window_decorations(), Decorations::Client { .. }),
+                !fullscreen && !window.is_maximized() && bd_gui::is_client_decorated(window),
                 |d| d.rounded_xl().overflow_hidden(),
             )
             .bg(rgb(0))
