@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/repo-mark.svg" width="96" alt="Baby Dragon Video mark">
   <h1>Baby Dragon Video</h1>
-  <p>A native, local-first movie player for Vesper Linux.</p>
+  <p>A native, local-first movie player.</p>
   <img src="assets/screenshots/main.png" alt="Baby Dragon Video displaying the paused synthetic Vesper Dusk clip" width="960">
 </div>
 
