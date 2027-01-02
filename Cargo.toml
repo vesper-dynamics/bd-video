@@ -8,7 +8,7 @@ description = "Native Baby Dragon local video player"
 repository = "https://github.com/vesper-dynamics/bd-video"
 
 [dependencies]
-bd-gui = { version = "^0.6.0", path = "../bd-gui" }
+bd-gui = { version = "^0.7.0", path = "../bd-gui" }
 image = { version = "=0.25.10", default-features = false }
 
 [lints.rust]
